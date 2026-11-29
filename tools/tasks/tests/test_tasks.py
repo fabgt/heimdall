@@ -180,7 +180,7 @@ class TaskBoardTests(unittest.TestCase):
         self.assertEqual(len(cycle), 3, cycle)
 
     def test_unicode_line_breaks_are_rejected(self):
-        for title in ("x id: T-0009", "x\x85id: T-0009", "x y"):
+        for title in ("x\u2028id: T-0009", "x\x85id: T-0009", "x\u2029y"):
             with self.subTest(title=repr(title)), self.assertRaises(SystemExit):
                 self.new(title)
 
@@ -198,9 +198,15 @@ class TaskBoardTests(unittest.TestCase):
             self.run_cmd("set", "T-0002", "--verify", "")
         self.run_cmd("set", "T-0002", "--verify", "", "--force")
         self.assertEqual(tasks.find(self.root, "T-0002")["verify"], "")
-        self.new("Not started", "senior-developer", "--verify", "senior-tester")
-        self.run_cmd("set", "T-0003", "--verify", "human")  # open: no --force needed
+        self.new("Bypass", "senior-developer", "--verify", "senior-tester")
+        self.run_cmd("set", "T-0003", "--status", "in-progress")
+        self.run_cmd("set", "T-0003", "--status", "open")  # moving back doesn't open a loophole
+        with self.assertRaises(SystemExit):
+            self.run_cmd("set", "T-0003", "--verify", "")
+        self.run_cmd("set", "T-0003", "--verify", "human", "--force")
         self.assertEqual(tasks.find(self.root, "T-0003")["verify"], "human")
+        with self.assertRaises(SystemExit):  # --force can't leave a review without a verifier
+            self.run_cmd("set", "T-0001", "--verify", "", "--force")
 
     def test_unknown_header_keys_are_kept(self):
         path = self.root / self.new("Custom header")
@@ -231,13 +237,13 @@ class TaskBoardTests(unittest.TestCase):
 
     def test_new_drops_its_file_when_a_same_number_file_appears(self):
         self.new("First")
-        real_numbers_calls = {"n": 0}
+        raced = {"n": 0}
         real_open = open
 
         def open_then_race(file, mode="r", *args, **kwargs):
             fh = real_open(file, mode, *args, **kwargs)
-            if mode == "xb" and real_numbers_calls["n"] == 0:
-                real_numbers_calls["n"] += 1
+            if mode == "xb" and raced["n"] == 0:
+                raced["n"] += 1
                 (self.root / "docs/tasks/T-0002-other-title.md").write_bytes(b"---\nid: T-0002\n---\n")
             return fh
 

@@ -110,7 +110,14 @@ def dump(task: Task) -> None:
     tmp = task.path.with_name(f".{task.path.name}.{os.getpid()}.tmp")
     try:
         tmp.write_bytes(render(task))
-        os.replace(tmp, task.path)
+        for attempt in range(20):  # Windows: replace fails while another process has the file open
+            try:
+                os.replace(tmp, task.path)
+                break
+            except PermissionError:
+                if attempt == 19:
+                    raise SystemExit(f"error: {task.path.name} is locked by another process; try again")
+                time.sleep(0.05)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -270,11 +277,8 @@ def cmd_set(root: Path, a: argparse.Namespace) -> int:
     if a.verify is not None:  # owner and verifier first, so status checks see the new values
         if a.verify and a.verify not in OWNERS:
             raise SystemExit(f"error: --verify must be one of {', '.join(OWNERS)}")
-        if old_verify and a.verify != old_verify:
-            if old_status == "review" and not a.verify:
-                raise SystemExit(f"error: {a.id} is in review; it can't lose its verifier")
-            if old_status in ("in-progress", "review") and not a.force:
-                raise SystemExit(f"error: {a.id} is {old_status}; changing its verifier needs --force")
+        if old_verify and a.verify != old_verify and not a.force:  # any status: no multi-call bypass
+            raise SystemExit(f"error: {a.id} is verified by {old_verify}; changing the verifier needs --force")
         t.meta["verify"] = a.verify
     new_status = a.status or old_status
     if new_status == "review" and not t["verify"]:
