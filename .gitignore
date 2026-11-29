@@ -224,3 +224,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local kanban view (tools/tasks/board.py)
+.kanban/

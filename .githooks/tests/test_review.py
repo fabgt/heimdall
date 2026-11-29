@@ -85,7 +85,7 @@ class TrivialDocRule(unittest.TestCase):
             ".claude/skills/x/SKILL.md": False, "agentic-factory/runbooks/r.md": False,
             "services/x/docs/README.md": False, "LICENSE": False, "docs/img.png": False,
             "docs/adr/0001-use-nats.md": False, "docs/design/milestones.md": False,
-            "docs/infra/open-questions.md": False,
+            "docs/infra/open-questions.md": False, "docs/testing/strategy.md": False,
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
