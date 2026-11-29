@@ -303,7 +303,8 @@ def json_from_text(text: str) -> dict | None:
 
 # ------------------------------------------------------------------------ prompt
 
-def build_prompt(mode: str, event: str, base: str, head: str, commits: list[dict], files: list[dict]) -> str:
+def build_prompt(mode: str, event: str, base: str, head: str, commits: list[dict], files: list[dict],
+                 tasks: list | None = None) -> str:
     diff, skipped = capped_diff(base if base != "-" else EMPTY_TREE, head, MODES[mode]["max_diff"])
     lines = [
         f"Event: {event}. Range: {short_or_empty(base)}..{short(head)}. Branch: {current_branch()}.",
@@ -318,7 +319,7 @@ def build_prompt(mode: str, event: str, base: str, head: str, commits: list[dict
         lines += ["", "Not included in the diff below because of the size cap (read them only if needed):",
                   *[f"- {p}" for p in skipped]]
     if mode == "deep":
-        lines += task_prompt(base, head)
+        lines += task_prompt(tasks_to_verify(base, head) if tasks is None else tasks)
     lines += ["", "Lock and minified files are excluded from the diff.", "", "Diff:", "```diff", diff, "```"]
     return "\n".join(lines)
 
@@ -376,8 +377,7 @@ def _tasks_to_verify(base: str, head: str) -> list:
     return found
 
 
-def task_prompt(base: str, head: str) -> list[str]:
-    tasks = tasks_to_verify(base, head)
+def task_prompt(tasks: list) -> list[str]:
     if not tasks:
         return []
     lines = ["", "Tasks to verify (you are their verifier). For each, add an entry to `tasks` with its id, "
@@ -488,10 +488,12 @@ def run_review(event: str, base: str, head: str, mode: str) -> dict | None:
             except (OSError, ValueError, KeyError, TypeError):
                 pass  # corrupt cache entry: review again
         log(f"review: deep review of {ctx['range']} with {pick_model(mode, warn=True)} (a few minutes) ...")
-        result, meta = call_agent(mode, event, base_full, head_full, commits, files, rdir / "logs" / f"{name}.log")
+        to_verify = tasks_to_verify(base_full, head_full)  # read once: the prompt and the filter use the same list
+        result, meta = call_agent(mode, event, base_full, head_full, commits, files,
+                                  rdir / "logs" / f"{name}.log", to_verify)
         if result is None:
             return None
-        listed = {t["id"] for t in tasks_to_verify(base_full, head_full)}
+        listed = {t["id"] for t in to_verify}
         extra = [t["id"] for t in result["tasks"] if t["id"] not in listed]
         if extra:
             log(f"review: ignoring verdicts for tasks not listed in the prompt: {', '.join(extra)}")
@@ -586,8 +588,8 @@ def write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def call_agent(mode, event, base, head, commits, files, log_path):
-    prompt = build_prompt(mode, event, base, head, commits, files)
+def call_agent(mode, event, base, head, commits, files, log_path, tasks=None):
+    prompt = build_prompt(mode, event, base, head, commits, files, tasks)
     try:
         result, meta = run_agent(mode, prompt, log_path)
         return (normalize_triage(result) if mode == "triage" else normalize_deep(result)), meta

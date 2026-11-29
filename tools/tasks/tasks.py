@@ -101,7 +101,7 @@ def slug(title: str) -> str:
 
 
 def parse(path: Path) -> Task:
-    text = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    text = path.read_bytes().decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
     m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
     if not m:
         return Task(path, {}, text)
@@ -352,6 +352,10 @@ def validate(root: Path) -> list[str]:
     ids = [t["id"] for t in tasks]
     for t in tasks:
         name = t.path.name
+        try:
+            t.path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            errors.append(f"{name}: not valid UTF-8; re-save it as UTF-8")
         if not t.meta:
             errors.append(f"{name}: no front matter")
             continue

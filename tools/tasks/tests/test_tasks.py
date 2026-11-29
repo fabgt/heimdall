@@ -213,6 +213,24 @@ class TaskBoardTests(unittest.TestCase):
             with self.subTest(title=repr(title)), self.assertRaises(SystemExit):
                 self.new(title)
 
+    def test_as_warns_when_it_has_no_effect(self):
+        self.new("Warn me")
+        for args, warns in ((["--status", "review", "--as", "senior-tester"], True),
+                            (["--status", "done", "--as", "senior-tester"], False),
+                            (["--status", "done", "--as", "senior-tester"], True)):  # already done
+            err = io.StringIO()
+            with self.subTest(args=args), contextlib.redirect_stderr(err):
+                self.run_cmd("set", "T-0001", *args)
+            self.assertEqual("--as only matters" in err.getvalue(), warns, args)
+
+    def test_badly_encoded_file_is_reported_but_does_not_break_the_board(self):
+        self.new("Fine")
+        (self.root / "docs/tasks/T-0002-bad.md").write_bytes(
+            b"---\nid: T-0002\ntitle: caf\xe9\nowner: human\nstatus: open\npriority: P2\nfrom: human\n"
+            b"verify: human\n---\n")
+        self.assertEqual(tasks.find(self.root, "T-0001")["title"], "Fine")
+        self.assertTrue(any("not valid UTF-8" in e for e in tasks.validate(self.root)))
+
     def test_changing_the_verifier(self):
         self.new("Ship it")  # verified by senior-tester
         for args in (["--verify", ""], ["--verify", "code-reviewer"]):  # empty isn't a verifier; swap needs --force
