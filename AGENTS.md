@@ -21,6 +21,7 @@ schemas/              API and event schemas — the single source of truth
 deploy/helm/          Helm charts; deploy/local/ for the local cluster
 docs/adr/             architecture decision records
 docs/infra/           infrastructure backlog (open questions for infra-architect)
+docs/design/          milestones, scale targets and design briefs (system-architect)
 agentic-factory/      agent guidelines, templates, runbooks
 .claude/skills/       reusable agent skills
 ```
@@ -105,7 +106,7 @@ Prices are the published API rates as of 2026-11. With a subscription the same r
 2. **Plan:** for anything beyond a small fix, write a step-by-step plan with validation and acceptance criteria per step. Wait for approval.
 3. **Pilot:** apply the change to one small case first (one service, one schema, one sample) and check it.
 4. **Expand and validate:** finish the work, run the tests and checks listed above, and report the results honestly, including failures.
-5. **Look for a skill or agent first:** if `.claude/skills/` has one for the task, follow it. For infrastructure and deployment design, use the `infra-architect` agent (`.claude/agents/`).
+5. **Look for a skill or agent first:** if `.claude/skills/` has one for the task, follow it. For application design, scaling and milestone targets, use the `system-architect` agent. For infrastructure and deployment design, use the `infra-architect` agent (`.claude/agents/`). They agree through briefs in `docs/design/briefs/`.
 6. **After committing:** each commit is triaged (rules, else `commit-triage` on Sonnet) as "OK to merge" or "deeper review recommended". The `code-reviewer` agent (Opus) reviews before each push, unless all commits were triaged trivial. **A critical finding blocks the push.** Fix it, or override deliberately with `REVIEW_BLOCK=0`. Read `.reviews/latest.html`, answer its questions, and address `major` findings before merging. Never commit `.reviews/`.
 
 ## Stop and ask a human when
