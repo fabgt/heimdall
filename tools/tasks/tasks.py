@@ -15,7 +15,8 @@ Usage:
   python tools/tasks/tasks.py check            # validate every task file (exit 1 on errors)
 
 Status flow: open -> in-progress -> review (if --verify is set) -> done. A task with a verifier
-can't go to done without review unless --force is given.
+can't go to done without review unless --force is given. Changing or clearing an existing verifier
+also needs --force, and a task in review can never lose its verifier.
 Also: blocked (waiting on something outside the board), needs-human, cancelled. Tasks that depend
 on a cancelled task stay open but never become ready; `check` and `next` warn about them so
 someone re-plans them. Dependency cycles are refused by `set` and reported as errors by `check`.
@@ -114,9 +115,10 @@ def dump(task: Task) -> None:
             try:
                 os.replace(tmp, task.path)
                 break
-            except PermissionError:
-                if attempt == 19:
-                    raise SystemExit(f"error: {task.path.name} is locked by another process; try again")
+            except PermissionError as e:
+                if os.name != "nt" or attempt == 19:
+                    raise SystemExit(f"error: can't write {task.path.name} ({e}); on Windows another "
+                                     "process may have it open, try again")
                 time.sleep(0.05)
     finally:
         tmp.unlink(missing_ok=True)

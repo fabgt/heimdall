@@ -194,7 +194,7 @@ class TaskBoardTests(unittest.TestCase):
         self.run_cmd("set", "T-0002", "--status", "in-progress")
         with self.assertRaises(SystemExit):  # clearing the verifier doesn't skip the review
             self.run_cmd("set", "T-0002", "--verify", "", "--status", "done")
-        with self.assertRaises(SystemExit):  # started work: changing the verifier needs --force
+        with self.assertRaises(SystemExit):  # changing an existing verifier needs --force
             self.run_cmd("set", "T-0002", "--verify", "")
         self.run_cmd("set", "T-0002", "--verify", "", "--force")
         self.assertEqual(tasks.find(self.root, "T-0002")["verify"], "")
@@ -214,6 +214,31 @@ class TaskBoardTests(unittest.TestCase):
                         encoding="utf-8")
         self.run_cmd("set", "T-0001", "--priority", "P1")
         self.assertIn("estimate: 2d", path.read_text(encoding="utf-8"))
+        self.assertEqual(list(path.parent.glob(".*.tmp")), [])
+
+    def test_locked_file_is_retried_then_reported(self):
+        path = self.root / self.new("Locked")
+        before = path.read_bytes()
+        real_replace = tasks.os.replace
+        calls = {"n": 0}
+
+        def flaky(src, dst):
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                raise PermissionError("in use")
+            real_replace(src, dst)
+
+        with mock.patch.object(tasks.os, "name", "nt"), mock.patch.object(tasks.os, "replace", flaky), \
+                mock.patch.object(tasks.time, "sleep"):
+            self.run_cmd("set", "T-0001", "--priority", "P1")
+        self.assertEqual(tasks.find(self.root, "T-0001")["priority"], "P1")
+        before = path.read_bytes()
+        with mock.patch.object(tasks.os, "name", "nt"), \
+                mock.patch.object(tasks.os, "replace", side_effect=PermissionError("in use")), \
+                mock.patch.object(tasks.time, "sleep"), self.assertRaises(SystemExit) as cm:
+            self.run_cmd("set", "T-0001", "--priority", "P3")
+        self.assertIn("in use", str(cm.exception))
+        self.assertEqual(path.read_bytes(), before)
         self.assertEqual(list(path.parent.glob(".*.tmp")), [])
 
     def test_new_retries_on_an_id_clash(self):
