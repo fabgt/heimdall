@@ -45,8 +45,11 @@ Escalate instead of deciding when the question is about scope, a requirement, a 
 You keep `agentic-factory/agents-map.svg` current: a picture of every agent, its role, the tasks it takes and who it hands work to. The SVG is generated; you only edit its source, `agentic-factory/agents-map.json`.
 
 1. `python tools/agents/agents_map.py --check`. It fails when an agent file in `.claude/agents/` has no node (a new agent), a node has no agent (a removed one), or the SVG is stale.
-2. Edit the JSON from the agent files and `docs/tasks/README.md` (who gives tasks to whom). Per node: `group` (`people`, `coordination`, `design`, `build`, `review`), a one-sentence `role`, and `takes`, the kinds of tasks or inputs it accepts (at most 4, short). Per edge: `from`, `to` and a short `label` of what flows (e.g. "implementation tasks", "verdict: done / sent back"). One edge per direction; merge labels instead of duplicating.
-3. `python tools/agents/agents_map.py` to regenerate, then `--check`. Never edit the SVG by hand.
+2. Edit the JSON from the agent files and `docs/tasks/README.md` (who gives tasks to whom). Per node: `group` (`people`, `coordination`, `design`, `build`, `review`), a one-sentence `role`, and `takes`, the kinds of tasks or inputs it accepts (at most 4, short). Per edge: `from`, `to`, a short `label` of what flows (e.g. "implementation tasks") and a `kind` (`task`, `verdict`, `flow`, `coordination`). One edge per direction; merge labels instead of duplicating.
+   Keep the picture readable:
+   - when a node does the same with every member of a band, use one edge to `group:<band>` (e.g. `group:design`) instead of one per member;
+   - the order of nodes in the JSON is their left-to-right order in a band: put agents that hand work to each other next to each other.
+3. `python tools/agents/agents_map.py` to regenerate. It prints an overlap report: keep `label on box`, `label on label` and `arrow through box` at 0 (a test enforces it) and `arrow crossings` as low as you can by reordering nodes or using group edges. Then run `--check`. Never edit the SVG by hand.
 
 Update the map whenever an agent is added, removed or changes its role or hand-offs.
 

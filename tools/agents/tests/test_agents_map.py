@@ -100,6 +100,39 @@ class AgentsMapTests(unittest.TestCase):
         self.write_map(data)
         self.assertEqual(self.run_main()[0], 1)
 
+    def test_group_targets(self):
+        data = self.good_map()
+        data["edges"].append({"from": "human", "to": "group:build", "label": "goals", "kind": "coordination"})
+        self.assertEqual(agents_map.validate(self.root, data), [])
+        self.write_map(data)
+        self.assertEqual(self.run_main()[0], 0)
+        svg = (self.root / agents_map.MAP_SVG).read_text(encoding="utf-8")
+        ET.fromstring(svg)
+        self.assertIn("url(#arrow-coordination)", svg)
+        for target, fragment in (("group:nowhere", "no band 'nowhere'"), ("group:coordination", "no band"),
+                                 ("group:design", "points at its own band")):
+            bad = self.good_map()
+            bad["edges"].append({"from": "alpha", "to": target, "label": "x"})
+            with self.subTest(target=target):
+                self.assertTrue(any(fragment in e for e in agents_map.validate(self.root, bad)),
+                                agents_map.validate(self.root, bad))
+
+    def test_coordination_is_a_side_column(self):
+        data = self.good_map()
+        data["nodes"]["beta"]["group"] = "coordination"
+        lay = agents_map.Layout(data)
+        self.assertLess(lay.boxes["beta"][0] + agents_map.BOX_W, lay.main_x)  # left of the bands
+        self.assertEqual(lay.boxes["beta"][1], lay.boxes["alpha"][1])          # beside the design row
+
+    def test_routes_avoid_boxes(self):
+        """An arrow between the top and bottom rows goes around the box in the middle row."""
+        data = {"nodes": {"human": {"group": "people", "role": "r", "takes": []},
+                          "alpha": {"group": "build", "role": "r", "takes": []},
+                          "beta": {"group": "review", "role": "r", "takes": []}},
+                "edges": [{"from": "beta", "to": "human", "label": "around"}]}
+        report = agents_map.layout_report(self.root, data)
+        self.assertEqual(report["arrow_through_box"], 0, report)
+
     def test_duplicate_edges_are_rejected(self):
         data = self.good_map()
         data["edges"].append({"from": "alpha", "to": "beta", "label": "more tasks"})
@@ -123,6 +156,15 @@ class AgentsMapTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             code = agents_map.main(["--root", str(REPO), "--check"])
         self.assertEqual(code, 0, out.getvalue())
+
+    def test_repository_map_has_no_overlaps(self):
+        """Labels never cover boxes or each other, and no arrow runs through a box."""
+        if not (REPO / agents_map.MAP_JSON).exists():
+            self.skipTest("agents map not created yet")
+        data = json.loads((REPO / agents_map.MAP_JSON).read_text(encoding="utf-8"))
+        report = agents_map.layout_report(REPO, data)
+        self.assertEqual({k: report[k] for k in ("label_on_box", "label_on_label", "arrow_through_box")},
+                         {"label_on_box": 0, "label_on_label": 0, "arrow_through_box": 0}, report)
 
 
 if __name__ == "__main__":
