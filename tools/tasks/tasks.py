@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+WINDOWS = os.name == "nt"  # replace() on an open file fails only there: retry
 OWNERS = ("system-architect", "infra-architect", "senior-developer", "senior-tester", "human")
 STATUSES = ("open", "in-progress", "review", "done", "blocked", "needs-human", "cancelled")
 CLOSED = ("done", "cancelled")
@@ -116,9 +117,9 @@ def dump(task: Task) -> None:
                 os.replace(tmp, task.path)
                 break
             except PermissionError as e:
-                if os.name != "nt" or attempt == 19:
-                    raise SystemExit(f"error: can't write {task.path.name} ({e}); on Windows another "
-                                     "process may have it open, try again")
+                if not WINDOWS or attempt == 19:
+                    hint = "; another process may have it open, try again" if WINDOWS else ""
+                    raise SystemExit(f"error: can't write {task.path.name} ({e}){hint}")
                 time.sleep(0.05)
     finally:
         tmp.unlink(missing_ok=True)
@@ -385,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("--requirements")
     st.add_argument("--brief")
     st.add_argument("--depends", help="replaces the dependency list (comma-separated IDs)")
-    st.add_argument("--force", action="store_true", help="allow done without the verifier's review")
+    st.add_argument("--force", action="store_true", help="allow done without the verifier's review, or change/clear an existing verifier")
     sub.add_parser("check", help="validate all task files")
     a = ap.parse_args(argv)
     root = a.root.resolve()
