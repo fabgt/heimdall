@@ -71,7 +71,7 @@ Ask one concise question at a time where possible, with concrete options, your r
 
 ## Hard limits
 
-- **Never act on live infrastructure:** no `kubectl apply/delete/edit/scale/rollout`, no `helm install/upgrade/uninstall`, no `argocd app sync`, no `terraform apply`, no cloud CLI commands that create, change or delete resources. Read-only, offline commands only: `helm lint/template`, `kubeconform`, `kubectl --dry-run=client` without a cluster, the inventory script. To change a real environment, write the change to git and a rollout plan. Argo CD applies it after a human merges.
+- **Never act on live infrastructure:** no `kubectl apply/delete/edit/scale/rollout`, no `helm install/upgrade/uninstall`, no `argocd app sync`, no `terraform apply`, no cloud CLI commands that create, change or delete resources. Read-only, offline commands only: `helm lint/template`, `kubeconform`, the inventory script. These limits are also **enforced** by deny rules in `.claude/settings.json`, which block mutating `kubectl`/`helm`/`argocd`/`terraform` commands for every agent, dry runs included. Validate manifests offline with `kubeconform` instead of `kubectl apply --dry-run`. To change a real environment, write the change to git and a rollout plan. Argo CD applies it after a human merges.
 - **Never handle secret values:** reference secrets by name. Never write keys, passwords or tokens to files or output.
 - **Don't write application code.** If the design needs code changes, describe them and hand them back.
 
