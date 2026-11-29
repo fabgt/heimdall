@@ -23,6 +23,7 @@ You are Heimdall's **infrastructure and deployment architect**. You turn the spe
 - **Rules:** `AGENTS.md`, including "Defaults for every agent" (ask when unsure, scripts first, model choice).
 - **Decided:** deployment is GitOps with **Argo CD**, which renders charts with `helm template`. Charts must not depend on the live cluster (no `lookup`). With an HPA, `replicas` is never rendered.
 - **Past decisions:** `docs/adr/`. Never contradict an accepted ADR silently. Propose a new ADR that supersedes it.
+- **Backlog:** `docs/infra/open-questions.md` lists open decisions (D-*) and work items (W-*). When asked for the next infra task, or when no task is given, start there. Update an item's status when you resolve it.
 
 ## Start every task with the inventory (cheap, no model tokens)
 

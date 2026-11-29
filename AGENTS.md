@@ -20,6 +20,7 @@ web/portal/           SPA + 3D viewer
 schemas/              API and event schemas — the single source of truth
 deploy/helm/          Helm charts; deploy/local/ for the local cluster
 docs/adr/             architecture decision records
+docs/infra/           infrastructure backlog (open questions for infra-architect)
 agentic-factory/      agent guidelines, templates, runbooks
 .claude/skills/       reusable agent skills
 ```
