@@ -392,6 +392,30 @@ class TaskVerdicts(unittest.TestCase):
         self.assertEqual(self.status("T-0001"), "review")
         self.assertIn("T-0001 wait for code-reviewer", err.getvalue())
 
+    def test_verdicts_for_unlisted_tasks_are_ignored(self):
+        head = self.repo.commit({"app.py": "print(7)\n"}, "T-0001 only")  # T-0003 is in review but not mentioned
+        r = self.verdict()
+        r["tasks"].append({"id": "T-0003", "criteria_met": True, "note": "invented"})
+        self.pre_push(head, r)
+        self.assertEqual((self.status("T-0001"), self.status("T-0003")), ("done", "review"))
+
+    def test_broken_task_board_never_skips_the_review(self):
+        bad = self.repo.path / "docs/tasks/T-0009-bad.md"
+        bad.write_bytes(b"---\nid: T-0009\ntitle: caf\xe9\n---\n")  # cp1252, not UTF-8
+        head = self.repo.commit({"app.py": "print(8)\n"}, "T-0009 and T-0001")
+        self.assertEqual(self.pre_push(head, deep_result(finding("critical"))), (1, 1))  # still reviewed, blocked
+        head = self.repo.commit({"docs/b.md": "y\n"}, "T-0009 docs")
+        quiet(review.hook_post_commit, head)
+        self.assertEqual(self.pre_push(head, deep_result())[0], 0)  # trivial path survives too
+
+    def test_multi_line_note_is_recorded(self):
+        head = self.repo.commit({"app.py": "print(9)\n"}, "T-0001")
+        r = self.verdict()
+        r["tasks"][0]["note"] = "line one\nline two\x00 end"
+        self.pre_push(head, r)
+        self.assertEqual(self.status("T-0001"), "done")
+        self.assertIn("line one line two end", self.tasks.find(self.repo.path, "T-0001").body)
+
     def test_tasks_can_be_left_alone(self):
         head = self.repo.commit({"app.py": "print(6)\n"}, "T-0001")
         self.pre_push(head, self.verdict(), REVIEW_TASKS="0")

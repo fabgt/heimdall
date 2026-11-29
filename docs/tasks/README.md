@@ -49,7 +49,7 @@ A human can always close a task, even without review: `--as human --force`. A pu
 
 ## Status
 
-`open` → `in-progress` → `review` (when a verifier is set) → `done`. A task with a verifier can't skip `review` unless `--force` is given. Changing or clearing an existing verifier also needs `--force`, and a task in `review` can never lose its verifier. Tasks that depend on a cancelled task stay `open` but never become ready; `check` and `next` warn about them so they get re-planned. Dependency cycles are refused by `set` and reported as errors by `check`. Also `blocked` (waiting on something outside the board), `needs-human` (a decision only you can make) and `cancelled`.
+`open` → `in-progress` → `review` → `done`. Every task goes through `review`, and only its verifier or a human closes it (`--as human --force` skips review). Changing an existing verifier needs `--force`; a verifier can't be removed. Tasks that depend on a cancelled task stay `open` but never become ready; `check` and `next` warn about them so they get re-planned. Dependency cycles are refused by `set` and reported as errors by `check`. Also `blocked` (waiting on something outside the board), `needs-human` (a decision only you can make) and `cancelled`.
 
 `next` returns, in order: the agent's in-progress task, a task waiting for its verification, then its highest-priority open task whose dependencies are done.
 

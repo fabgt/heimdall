@@ -348,7 +348,18 @@ def referenced_task_ids(base: str, head: str) -> list[str]:
 
 
 def tasks_to_verify(base: str, head: str) -> list:
-    """Tasks mentioned in the commits that code-reviewer verifies and that wait for review."""
+    """Tasks mentioned in the commits that code-reviewer verifies and that wait for review.
+
+    Never raises: a broken board (bad encoding, broken tasks.py) must not stop or skip the review.
+    """
+    try:
+        return _tasks_to_verify(base, head)
+    except Exception as exc:  # noqa: BLE001
+        log(f"review: task board ignored ({type(exc).__name__}): {exc}")
+        return []
+
+
+def _tasks_to_verify(base: str, head: str) -> list:
     ids = referenced_task_ids(base, head)
     mod = task_module() if ids else None
     if mod is None:
@@ -480,6 +491,11 @@ def run_review(event: str, base: str, head: str, mode: str) -> dict | None:
         result, meta = call_agent(mode, event, base_full, head_full, commits, files, rdir / "logs" / f"{name}.log")
         if result is None:
             return None
+        listed = {t["id"] for t in tasks_to_verify(base_full, head_full)}
+        extra = [t["id"] for t in result["tasks"] if t["id"] not in listed]
+        if extra:
+            log(f"review: ignoring verdicts for tasks not listed in the prompt: {', '.join(extra)}")
+        result["tasks"] = [t for t in result["tasks"] if t["id"] in listed]
         counts = {s: sum(1 for f in result["findings"] if f["severity"] == s) for s in SEVERITIES}
         verdict = "blocking" if counts["critical"] else "changes-requested" if counts["major"] else "ok"
         summary = {"kind": "REVIEW", "verdict": verdict, **counts, "questions": len(result["questions"]),

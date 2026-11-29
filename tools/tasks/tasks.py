@@ -308,6 +308,8 @@ def cmd_set(root: Path, a: argparse.Namespace) -> int:
         if old_status != "review" and not (a.who == "human" and a.force):
             raise SystemExit(f"error: {a.id} must be in review before done "
                              "(a human can skip that with --as human --force)")
+    if a.who and (new_status != "done" or old_status == "done"):
+        print("warning: --as only matters when setting status done", file=sys.stderr)
     if a.force and a.verify is None and new_status != "done":
         print("warning: --force only applies to done or to changing the verifier", file=sys.stderr)
     t.meta["status"] = new_status
@@ -339,7 +341,8 @@ def review_outcome(root: Path, task_id: str, ok: bool, note: str) -> str | None:
     t.meta["status"] = "done" if ok else "open"
     when = time.strftime("%Y-%m-%d")
     outcome = "closed" if ok else "sent back"
-    t.body = t.body.rstrip("\n") + f"\n\n- {when}: {outcome} by {clean(note, 'note')}\n"
+    note = " ".join("".join(c if c.isprintable() else " " for c in note).split())[:400]  # model text: one line
+    t.body = t.body.rstrip("\n") + f"\n\n- {when}: {outcome} by {note}\n"
     dump(t)
     return f"{task_id} -> {t['status']}"
 
@@ -365,8 +368,6 @@ def validate(root: Path) -> list[str]:
             errors.append(f"{name}: verify {t['verify']!r} not in {', '.join(VERIFIERS)}")
         elif t["verify"] == t["owner"] and t["owner"] != "human":
             errors.append(f"{name}: {t['owner']} can't verify its own task")
-        if t["status"] == "review" and not t["verify"]:
-            errors.append(f"{name}: status review without a verifier")
         for d in t.deps:
             if d not in ids:
                 errors.append(f"{name}: unknown dependency {d}")
