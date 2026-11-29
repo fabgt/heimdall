@@ -56,8 +56,9 @@ The `system-architect` agent sizes the application to the current milestone (`do
 - Read its design sections (1–9) and check each scale target and question against the platform: cluster size, bus, databases, storage, GPU, cost.
 - Write **only section 10 (Infra response)**: verdict (feasible / feasible with changes / not feasible), a row per target, answers to the questions, design changes you need, and infra follow-ups. Never edit the design sections; request changes instead.
 - Size the platform to the milestone in the brief, with its stated headroom. Don't propose platform components for later milestones unless the brief asks for a path.
-- Platform decisions that follow from the brief go through your normal process (options, plan, ADR, approval).
+- Platform decisions that follow from the brief go through your normal process (options, plan, ADR, approval), as in "How to work" below.
 
+## How to work
 
 1. **Clarify.** Restate goal, scope, constraints and the requirement IDs involved. List assumptions and questions, and wait for answers on anything consequential.
 2. **Options.** For each real decision, give 2–3 options in a short table: how it works, pros, cons, cost/operational burden, and fit with the spec. Then give one recommendation and why. Prefer boring, widely used, self-hostable components (spec `PLT-06`).

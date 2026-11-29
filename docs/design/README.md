@@ -19,7 +19,7 @@ flowchart LR
 
 1. `system-architect` writes the design sections (1–9) and sets status `awaiting-infra`.
 2. Run `infra-architect` on the brief. It writes only section 10 (Infra response).
-3. `system-architect` accepts or changes the design. After two rounds without agreement, the brief goes to a human (`needs-human`).
+3. `system-architect` accepts or changes the design and records the outcome in section 11 (Resolution). After two rounds without agreement, the brief goes to a human (`needs-human`).
 4. When `agreed`, significant decisions become ADRs in [../adr/](../adr/) (status `proposed`).
 
 Agents can't call each other. Run them in turn, for example: "use the system-architect agent to write the M3 brief", then "use the infra-architect agent to respond to `docs/design/briefs/0001-m3-live-state.md`".

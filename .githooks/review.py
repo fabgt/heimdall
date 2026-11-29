@@ -57,12 +57,12 @@ DIFF_EXCLUDES = [
 # Rule-based triage: a small change is merged without a model call only when EVERY file
 # is on this allowlist of plain documentation: .md/.rst under docs/, plus service READMEs
 # (services/<name>/README.md). Everything else goes to the model, notably *.txt (e.g.
-# requirements.txt), agent instructions at any depth, .github/, docs/adr/ and docs/design/ (design decisions)
+# requirements.txt), agent instructions at any depth, .github/, docs/adr/, docs/design/ and docs/infra/ (decisions)
 # and the root README.md (the specification).
 TRIVIAL_DOC_SUFFIXES = {".md", ".rst"}
 TRIVIAL_DOC_DIRS = ("docs/",)
 AGENT_INSTRUCTION_NAMES = {"AGENTS.md", "CLAUDE.md"}
-NEVER_TRIVIAL_PREFIXES = (".github/", ".claude/", ".githooks/", "docs/adr/", "docs/design/")  # decisions
+NEVER_TRIVIAL_PREFIXES = (".github/", ".claude/", ".githooks/", "docs/adr/", "docs/design/", "docs/infra/")  # decisions
 TRIVIAL_MAX_LINES = 40
 
 _STR_LIST = {"type": "array", "items": {"type": "string"}}

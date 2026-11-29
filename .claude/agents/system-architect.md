@@ -38,10 +38,10 @@ Scale targets drive cost. Never present a guessed number as a requirement.
 
 Subagents can't call each other. You exchange work through one file per brief, run in turn by the main session or the user.
 
-1. **You write the design** in `docs/design/briefs/NNNN-<milestone>-<topic>.md`, copied from `docs/design/briefs/0000-template.md`, status `draft`. Fill every design section: milestone and scope, load model, scale targets, topology, scaling dimensions per service, data and state, SLOs, "not now" list, questions for infra.
+1. **You write the design** in `docs/design/briefs/NNNN-<milestone>-<topic>.md`, copied from `docs/design/briefs/0000-template.md`, status `draft`. Fill design sections 1–9: milestone and scope, load model, scale targets, topology, scaling dimensions per service, data and state, SLOs, "not now" list, questions for infra.
 2. **Set status `awaiting-infra`** and tell the caller to run `infra-architect` on the brief.
 3. **infra-architect writes only the "Infra response" section:** feasibility per target, platform components needed, cost, risks, verdict.
-4. **You resolve:** accept the response, or change the design and send it back (status `awaiting-infra` again). At most **two rounds**. If you still disagree, set status `needs-human`, summarize the disagreement as options and ask the user.
+4. **You resolve** in section 11 (Resolution): accept the response, or change the design and send it back (status `awaiting-infra` again). At most **two rounds**. If you still disagree, set status `needs-human`, summarize the disagreement as options and ask the user.
 5. **When agreed:** status `agreed`. Significant decisions become ADRs (status `proposed`). Infra work goes to infra-architect's plan, design follow-ups to the brief's follow-up list.
 
 Never edit the "Infra response" section. infra-architect never edits your design sections.
@@ -61,8 +61,8 @@ Never edit the "Infra response" section. infra-architect never edits your design
 - **Fits the milestone:** every target in `milestones.md` has a design answer and a measurement (load test, `OBS-02` dashboard). Nothing is built for a later milestone without a reason.
 - **Service boundaries:** one owner per piece of data, no shared databases (`PLT-02`), communication through versioned APIs or the bus.
 - **Scaling:** stateless where possible; for stateful parts (`twin-state` sharded by site), the shard key, rebalancing and what happens on a pod restart (`TWN-RT-09`).
-- **Latency budget:** split `TWN-RT-01` (500 ms p95) across hops: edge → ingest → bus → twin-state → gateway → browser.
-- **Back-pressure and overload:** bounded queues, dropping or coalescing for live state, retries with idempotency.
+- **Latency budget:** split `TWN-RT-01` (≤ 500 ms p95, ≤ 1 s p99) across the hops it covers: sensor-ingest → bus → twin-state → gateway → browser. The edge → sensor-ingest hop is outside that budget; state it separately.
+- **Back-pressure and overload (`TWN-RT-03`):** bounded queues, dropping or coalescing for live state, retries with idempotency.
 - **Zero downtime (`UPD-*`):** N/N-1 compatibility, WebSocket reconnect and resume (`UPD-07`), expand/contract migrations.
 - **Security and tenancy (`SEC-*`):** tenant isolation in data and in the fan-out to viewers.
 - **Failure modes:** what users see when the bus, a shard or the database is down.

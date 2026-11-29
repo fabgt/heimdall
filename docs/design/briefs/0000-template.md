@@ -6,7 +6,7 @@
 - **Requirements:** <IDs from README.md, e.g. TWN-RT-01, TWN-RT-10, UPD-07>
 - **Related:** <ADRs, earlier briefs, infra backlog items (D-*, W-*)>
 
-<!-- Sections 1–9 are written by system-architect. Section 10 is written by infra-architect only. -->
+<!-- Sections 1–9 and 11 are written by system-architect. Section 10 is written by infra-architect only. -->
 
 ## 1. Goal and scope
 
@@ -46,11 +46,15 @@ Assumptions: <rates, message sizes, burst factor, each with its source or marked
 
 ## 7. Latency budget and SLOs
 
-| Hop | Budget p95 |
-|---|---|
-| edge → sensor-ingest | <…> |
-| … → browser | <…> |
-| **Total** | **≤ 500 ms (TWN-RT-01)** |
+`TWN-RT-01` starts when the event reaches `sensor-ingest`. The edge → sensor-ingest hop is listed separately, outside the budget.
+
+| Hop | Budget p95 | Budget p99 |
+|---|---|---|
+| sensor-ingest → bus | <…> | <…> |
+| bus → twin-state → bus | <…> | <…> |
+| bus → realtime-gateway → browser (rendered) | <…> | <…> |
+| **Total (TWN-RT-01)** | **≤ 500 ms** | **≤ 1 s** |
+| *Outside the budget:* edge → sensor-ingest | <…> | <…> |
 
 ## 8. Not now
 
