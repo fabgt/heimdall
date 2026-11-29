@@ -78,7 +78,7 @@ These files standardize work across tools (Claude Code, GitHub Copilot in VS Cod
 
 Reviews run in three steps, cheapest first. All the plumbing is in [`.githooks/review.py`](../.githooks/review.py) (Python stdlib), following the [defaults for every agent](../AGENTS.md#defaults-for-every-agent):
 
-1. **Rules (no model, free).** A commit of at most 40 changed lines is "OK to merge" immediately, but only when *every* file is allowlisted documentation: `.md`/`.rst` under `docs/`, or a service README (`services/<name>/README.md`). Everything else goes to the model. That includes `*.txt` (e.g. `requirements.txt`), `AGENTS.md`/`CLAUDE.md` at any depth, `.github/`, and the root `README.md` (the specification).
+1. **Rules (no model, free).** A commit of at most 40 changed lines is "OK to merge" immediately, but only when *every* file is allowlisted documentation: `.md`/`.rst` under `docs/`, or a service README (`services/<name>/README.md`). Everything else goes to the model. That includes `*.txt` (e.g. `requirements.txt`), `AGENTS.md`/`CLAUDE.md` at any depth, `.github/`, `docs/adr/`, `docs/design/` and `docs/infra/` (they record decisions), and the root `README.md` (the specification).
 2. **Triage ([`commit-triage`](../.claude/agents/commit-triage.md), Sonnet, low effort, about 10 s, around $0.10).** Its answer is **"Trivial: OK to merge"** or **"Deeper review recommended"**, with the reason and the exact command for the deep review.
 3. **Deep review ([`code-reviewer`](../.claude/agents/code-reviewer.md), Opus, a few minutes).** Covers correctness, security/GDPR, compliance with the specification's requirement IDs, Kubernetes/rollout safety, tests, maintainability and performance. Findings are rated `critical`, `major`, `minor` or `nit`.
 
