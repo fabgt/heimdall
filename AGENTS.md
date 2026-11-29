@@ -38,14 +38,14 @@ TODO: update once the first services exist.
 | Task | Command |
 |---|---|
 | Set up dev environment | TODO |
-| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests`, `-s tools/tasks/tests`, `-s tools/agents/tests`, and `-s tools/design/tests` once it exists |
+| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests`, `-s tools/tasks/tests`, `-s .claude/skills/agents-map/tests`, and `-s tools/design/tests` once it exists |
 | Test one service | TODO |
 | Lint / format / type check | TODO |
 | Build a service image | TODO |
 | Start local cluster | TODO |
 | Deploy to local cluster | TODO |
 | Kanban board: regenerate docs/tasks/BOARD.md and .kanban/board.html | `python tools/tasks/board.py [--check]` |
-| Agents map: regenerate agentic-factory/agents-map.svg from agents-map.json | `python tools/agents/agents_map.py [--check]` |
+| Agents map: what needs attention / regenerate (agents-map skill) | `python .claude/skills/agents-map/scripts/agents_map.py status \| render [--check]` |
 | Task board: list, next task for an agent, create, update | `python tools/tasks/tasks.py list \| next <agent> \| new ... \| set <id> --status <s>` |
 | Infrastructure inventory (charts, Argo CD, ADRs, rule checks) | `python tools/infra/inventory.py [--render] [--strict]` |
 | Enable review git hooks (once per clone) | `git config core.hooksPath .githooks` |
