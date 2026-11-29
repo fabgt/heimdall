@@ -15,6 +15,14 @@ description: >-
 
 **Requirements covered:** <IDs from README.md, e.g. PLT-03, UPD-02, or "none">
 
+## Model and token use
+
+See AGENTS.md, "Defaults for every agent".
+
+- **Recommended model:** <Haiku | Sonnet (default) | Opus>, effort <low | medium | high>. Why: <one line>. Fable only on explicit human request.
+- **Scripts:** <which steps are done by scripts in `scripts/` (data collection, generation, validation, rendering), so the model only does the judgment steps. "None" needs a reason.>
+- **Input limits:** <what the agent must not read or load in full (big files, generated code, logs) and how it gets a summary instead.>
+
 ## When to use
 
 - <trigger 1>
@@ -32,7 +40,7 @@ What the agent needs before it starts. If any of these is missing, ask for it in
 
 ## Assumptions to confirm
 
-Ask the user to approve these before acting:
+When unsure, ask; never guess. In headless runs, record the question in the output and take the safe option. Ask the user to approve these before acting:
 
 - <e.g. "Which API version the change targets">
 - <e.g. "Whether a data migration is acceptable">

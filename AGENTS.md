@@ -37,6 +37,8 @@ TODO: update once the first services exist.
 | Build a service image | TODO |
 | Start local cluster | TODO |
 | Deploy to local cluster | TODO |
+| Enable review git hooks (once per clone) | `git config core.hooksPath .githooks` |
+| Review a commit range on demand | `sh .githooks/review.sh manual <base> <head> [deep\|triage]` → `.reviews/latest.html` |
 
 ## Conventions
 
@@ -54,6 +56,45 @@ TODO: update once the first services exist.
 - Never commit secrets, credentials, or real customer data (images, tracks, floor plans).
 - Significant technology or design choices get an ADR in `docs/adr/`.
 
+## Defaults for every agent
+
+These apply to every agent, skill and automation in this repository unless a skill explicitly says otherwise.
+
+### 1. Ask when unsure, never guess
+
+- **Interactive sessions:** if the goal, scope, a requirement or the safe choice is unclear, stop and ask. Ask one concise question with concrete options, recommended option first. Do this before acting, not after.
+- **Headless runs** (git hooks, CI, scheduled jobs) can't ask. Instead they:
+  - take the safe option (e.g. "needs deep review", "don't change");
+  - write the question into their output (`questions` field / "Questions for you" in the report);
+  - never present a guess as a fact.
+- Small, reversible, conventional choices don't need a question. State the assumption in one line and continue.
+
+### 2. Spend tokens only where judgment is needed
+
+- **Scripts first.** Deterministic work belongs in Python scripts (stdlib, next to the skill or in `.githooks/`/`tools/`), not in the model. That covers collecting git data, parsing, counting, filtering, formatting, rendering reports, scaffolding from templates, and running validations. When an agent repeats the same mechanical steps twice, turn them into a script.
+- **Rules before models.** If a rule can decide with certainty, don't call a model. Example: a small docs-only commit is "OK to merge" with no model call.
+- **Small, targeted input.** Pre-filter and size-cap what the model sees: exclude lock and generated files, put source before docs, and list what was left out so the model can read it if needed. Read files on demand; don't dump the repository.
+- **Compact, structured output.** Headless agents return JSON validated by a schema (`--json-schema`); scripts turn it into HTML or Markdown. Never let a model write boilerplate a script can generate.
+- **Least tools, lowest effort that works.** Read-only tools for reviewers. Pass `--effort low` for quick checks. No exploration beyond the task.
+- **Cache and reuse.** Key results by commit SHA or input hash and never redo the same work. Example: the pre-push deep review is skipped when every commit was already triaged as trivial.
+- **Measure.** Every automated run records model, cost, duration and tokens (shown in each review report's footer). Look at them when something feels expensive.
+
+### 3. Pick the cheapest model that does the job
+
+| Model | Price per 1M tokens (in / out) | Use for |
+|---|---|---|
+| *none: script or rules* | free | Anything deterministic (see above). Always the first choice. |
+| **Haiku** | $0.10 / $0.50 | Mechanical, well-defined tasks: classification, extraction, summarizing logs, validating formats, simple edits. |
+| **Sonnet** | $2 / $10 | **Default** for everyday work: features, fixes, tests, docs, triage, skills like `new-service`. |
+| **Opus** | $4 / $20 | Deep code reviews, architecture and design, complex multi-service changes, hard debugging, security-sensitive work. |
+| **Fable** | $8 / $40 | **Rarely, and only when a human asks for it explicitly:** e.g. a critical design decision, or a problem Opus has already failed on. Never in hooks, CI or other automation. `.githooks/review.py` replaces it with Opus unless `ALLOW_FABLE=1`. |
+
+- Set the model explicitly in every agent definition (`model:` in `.claude/agents/*.md`) and state a recommended model in every skill. Don't rely on the session default.
+- Effort is a second lever: `low` for quick checks and subagents, `medium`/`high` for normal work, `xhigh`/`max` only when correctness clearly matters more than cost.
+- Escalate one step at a time (Sonnet → Opus), and only when the cheaper model demonstrably fell short.
+
+Prices are the published API rates as of 2026-11. With a subscription the same ratios apply to usage limits.
+
 ## How to work
 
 1. **Clarify:** restate the goal, scope and constraints. List assumptions and questions before starting.
@@ -61,6 +102,7 @@ TODO: update once the first services exist.
 3. **Pilot:** apply the change to one small case first (one service, one schema, one sample) and check it.
 4. **Expand and validate:** finish the work, run the tests and checks listed above, and report the results honestly, including failures.
 5. **Look for a skill first:** if `.claude/skills/` has one for the task, follow it.
+6. **After committing:** each commit is triaged (rules, else `commit-triage` on Sonnet) as "OK to merge" or "deeper review recommended". The `code-reviewer` agent (Opus) reviews before each push, unless all commits were triaged trivial. Read `.reviews/latest.html`, answer its questions, and address `critical` and `major` findings before pushing. Never commit `.reviews/`.
 
 ## Stop and ask a human when
 

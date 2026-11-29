@@ -18,6 +18,11 @@ Create a new service that is deployable on Kubernetes and can be updated without
 
 **Requirements covered:** PLT-01, PLT-03, PLT-04, PLT-05, UPD-02, UPD-03, UPD-04, OBS-01 (metrics, JSON logs, traces), SEC-01 (non-root, read-only container; TLS is handled by ingress/mesh).
 
+## Model and token use
+
+- **Recommended model: Sonnet**, medium effort. Escalate to Opus only for a stateful or latency-critical service design, after asking (see *Assumptions*).
+- **The script does the mechanical work:** `scaffold.py` generates every file. Don't write or re-type template files yourself, and don't read the templates unless one needs to change. Spend tokens on the service-specific parts (step 5).
+
 ## When to use
 
 - "Create the `sensor-registry` service", "add a new microservice for X", "bootstrap `twin-state`".

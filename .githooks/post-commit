@@ -1,0 +1,17 @@
+#!/bin/sh
+# Quick triage of the commit just made, in the background so committing stays instant.
+# Rules decide small docs-only commits without any model call; otherwise the
+# commit-triage agent (Sonnet) says "OK to merge" or "deeper review recommended".
+# Report: .reviews/latest.html. Skip with SKIP_REVIEW=1.
+
+[ "${SKIP_REVIEW:-0}" = "1" ] && exit 0
+
+# Don't triage every commit replayed by a rebase, cherry-pick sequence or merge.
+git_dir=$(git rev-parse --git-dir)
+for marker in rebase-merge rebase-apply sequencer MERGE_HEAD; do
+  [ -e "$git_dir/$marker" ] && exit 0
+done
+
+nohup sh "$(dirname "$0")/review.sh" hook post-commit >/dev/null 2>&1 &
+echo "review: quick triage of $(git rev-parse --short HEAD) started in the background -> .reviews/latest.html"
+exit 0

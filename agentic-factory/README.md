@@ -13,6 +13,8 @@ The goal is **reliable results**, not maximum autonomy. An agent does its best w
 | [`templates/SKILL.md`](templates/SKILL.md) | Template for a new skill (a reusable, repeatable procedure). |
 | [`runbooks/`](runbooks/) | Runbooks for multi-step jobs that chain several tasks and tools (see [Runbook template](#runbook-template)). |
 | `../.claude/skills/<name>/SKILL.md` | Where finished skills live, so agents can find and load them. |
+| [`../.claude/agents/`](../.claude/agents/) | Read-only review agents `commit-triage` and `code-reviewer`, run by the git hooks (see [Automatic code review](#automatic-code-review)). |
+| [`../.githooks/`](../.githooks/) | Git hooks that run the reviewer after each commit and before each push. |
 
 ---
 
@@ -42,7 +44,19 @@ For larger jobs: **plan the work, prepare the tools, test on a small case, then 
 - **Use tests and checks to catch errors.** Unit and integration tests, linters, type checks, `helm lint`, a rolling-update smoke test. Add recovery steps for likely failures (retry, rollback, restore from snapshot).
 - **Define when to stop and ask a human** instead of pushing through uncertainty. Typical triggers: tests fail twice for unclear reasons, a requirement looks contradictory, the change grows beyond the agreed scope, or an action is hard to reverse.
 
-### 4. Make good practices reusable
+### 4. Ask, don't guess
+
+- Every agent asks when it is unsure about the goal, scope, a requirement or the safe choice. It asks *before* acting, with one concise question and options.
+- Headless agents (hooks, CI) can't ask, so they take the safe option and write the question into their output. Read and answer the "Questions for you" sections of review reports.
+
+### 5. Spend tokens where judgment is needed
+
+- **Scripts do the mechanical work:** collecting data, filtering, formatting, generating files, rendering reports, validating. **Models do the judgment.** When you notice an agent repeating mechanical steps, write a Python script and put it in the skill's `scripts/` folder.
+- Rules decide when they can (no model call). Input is filtered and size-capped. Output is compact JSON. Results are cached by commit or input hash.
+- **Pick the cheapest model that does the job:** scripts → Haiku → Sonnet (default) → Opus. Use **Fable only rarely, and only when a human asks for it**. The full table with prices is in [AGENTS.md](../AGENTS.md#defaults-for-every-agent).
+- Look at the cost shown in review reports. If something is expensive and routine, move more of it into scripts or rules.
+
+### 6. Make good practices reusable
 
 | Configuration | How it helps | Where it lives here |
 |---|---|---|
@@ -57,6 +71,46 @@ For larger jobs: **plan the work, prepare the tools, test on a small case, then 
 - Review changes to these files like code, in a PR.
 
 These files standardize work across tools (Claude Code, GitHub Copilot in VS Code, and others that read `AGENTS.md`). **They do not replace reviewing plans, tests, and important outputs.** A human still approves plans and merges code.
+
+---
+
+## Automatic code review
+
+Reviews run in three steps, cheapest first. All the plumbing is in [`.githooks/review.py`](../.githooks/review.py) (Python stdlib), following the [defaults for every agent](../AGENTS.md#defaults-for-every-agent):
+
+1. **Rules (no model, free).** A small docs-only commit that doesn't touch the specification or agent/automation files is "OK to merge" immediately.
+2. **Triage ([`commit-triage`](../.claude/agents/commit-triage.md), Sonnet, low effort, about 10 s, around $0.10).** Its answer is **"Trivial: OK to merge"** or **"Deeper review recommended"**, with the reason and the exact command for the deep review.
+3. **Deep review ([`code-reviewer`](../.claude/agents/code-reviewer.md), Opus, a few minutes).** Covers correctness, security/GDPR, compliance with the specification's requirement IDs, Kubernetes/rollout safety, tests, maintainability and performance. Findings are rated `critical`, `major`, `minor` or `nit`.
+
+Both agents are read-only and return JSON validated by a schema. The script derives the verdict, renders the HTML and records model, cost, duration and tokens in each report's footer. When an agent is unsure, it doesn't guess: it picks the safe option and asks you under **"Questions for you"**.
+
+| When | What happens | Blocking? |
+|---|---|---|
+| After each local commit (`post-commit`) | Rules, else triage of the new commit, in the background. Result cached per commit. | No. Committing stays instant. |
+| Before each push (`pre-push`) | Deep review of all commits not yet on the remote. **Skipped** when every one of them was triaged "OK to merge". | No by default. With `REVIEW_BLOCK=1`, a critical finding blocks the push. |
+| On demand | `sh .githooks/review.sh manual <base> <head> [deep\|triage]` | No |
+
+Reports go to `.reviews/` (gitignored, never committed). The latest one is always `.reviews/latest.html`.
+
+**Setup (once per clone):**
+
+```sh
+git config core.hooksPath .githooks
+```
+
+The hooks need Python 3.9+ and the Claude Code CLI: `claude` on the PATH, the binary bundled with the VS Code extension (found automatically), or `CLAUDE_BIN=<path or command>`. If either is missing, the hooks print a warning and let the commit or push through.
+
+**Options (environment variables):**
+
+| Variable | Effect |
+|---|---|
+| `SKIP_REVIEW=1` | Skip any review. |
+| `FORCE_REVIEW=1` | Ignore the rule and cache shortcuts. |
+| `REVIEW_BLOCK=1` | Critical findings block the push. |
+| `TRIAGE_MODEL` / `REVIEW_MODEL` | Model overrides (defaults `sonnet` / `opus`). |
+| `ALLOW_FABLE=1` | Permit a Fable model. Without it, Fable is replaced by Opus. |
+
+To change *what* is checked, edit the agent definitions. To change the rules, diff limits, models or the report layout, edit `review.py`.
 
 ---
 

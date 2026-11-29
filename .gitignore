@@ -1,3 +1,6 @@
+# Code review reports (code-reviewer agent, .githooks/)
+.reviews/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

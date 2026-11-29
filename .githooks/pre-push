@@ -1,0 +1,8 @@
+#!/bin/sh
+# Deep review (code-reviewer agent) of everything about to be pushed.
+# Skipped without any model call when every pushed commit was already triaged as trivial.
+# Never blocks unless REVIEW_BLOCK=1 and a critical finding is reported. Skip with SKIP_REVIEW=1.
+# git passes the refs being pushed on stdin; review.py reads them.
+
+[ "${SKIP_REVIEW:-0}" = "1" ] && exit 0
+exec sh "$(dirname "$0")/review.sh" hook pre-push "$1"
