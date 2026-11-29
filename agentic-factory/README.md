@@ -109,6 +109,7 @@ The hooks need Python 3.9+ and the Claude Code CLI: `claude` on the PATH, the bi
 | `REVIEW_BLOCK=0` | Don't block the push on critical findings (deliberate override). |
 | `TRIAGE_MODEL` / `REVIEW_MODEL` | Model overrides (defaults `sonnet` / `opus`). |
 | `ALLOW_FABLE=1` | Permit a Fable model. Without it, Fable is replaced by Opus. |
+| `REVIEW_TASKS=0` | Don't let the pre-push review close or send back board tasks it verifies (`docs/tasks/`). |
 | `REVIEW_DEBUG=1` | Print a traceback when the reviewer itself fails. Hooks always let the commit or push continue. |
 
 To change *what* is checked, edit the agent definitions. To change the rules, diff limits, models or the report layout, edit `review.py`, and run its tests: `python -m unittest discover -s .githooks/tests`.

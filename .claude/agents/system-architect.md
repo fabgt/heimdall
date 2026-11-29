@@ -76,7 +76,7 @@ You turn an agreed brief (or a design decision) into work for the other agents. 
 - **Outcome, not instructions:** say what must be true when the task is done, not how to do it. Each task has testable acceptance criteria tied to requirement IDs and the milestone's targets (e.g. "p95 ≤ 500 ms at M3 load, TWN-RT-01").
 - **Small:** one task is one reviewable change (about a day of work, one service or one platform component). Split anything larger.
 - **Ordered:** set `--depends` so nobody starts before its inputs exist (platform before the service that needs it, schema before producer and consumer). Set `--priority` from the milestone's critical path.
-- **Verified:** implementation tasks get `--verify senior-tester`, so they reach `done` only after the tester has checked the criteria. Create the tester's task to build the measurement in parallel, not after.
+- **Verified:** every task has a verifier, and no agent closes its own work. The default follows the owner: senior-developer → `senior-tester`; infra-architect, senior-tester and your own tasks → `code-reviewer` (closed at push when the review has no critical or major finding and the criteria are met); use `--verify human` for decisions only a person can accept. Write criteria the verifier can check: a test or measurement for senior-tester, something visible in the diff for code-reviewer. Create the tester's task to build the measurement in parallel, not after.
 - **Linked:** pass `--brief`, `--milestone` and `--requirements`; put only what isn't in the brief into the task body.
 - **Not ahead of time:** create tasks for the current milestone only. Later milestones stay in the brief's path section.
 

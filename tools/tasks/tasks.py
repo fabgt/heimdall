@@ -14,9 +14,13 @@ Usage:
   python tools/tasks/tasks.py set T-0003 --status review [--owner NAME] [--priority P1] [--depends ...]
   python tools/tasks/tasks.py check            # validate every task file (exit 1 on errors)
 
-Status flow: open -> in-progress -> review (if --verify is set) -> done. A task with a verifier
-can't go to done without review unless --force is given. Changing or clearing an existing verifier
-also needs --force, and a task in review can never lose its verifier.
+Status flow: open -> in-progress -> review -> done. No agent closes its own work: every task has a
+verifier (senior-tester, code-reviewer or human; by default chosen from the owner), and only the
+verifier or a human can set done, from review:
+  python tools/tasks/tasks.py set T-0003 --status done --as senior-tester
+Tasks verified by code-reviewer are closed (or sent back) by the pre-push review in
+.githooks/review.py, from commits that mention the task ID. A human may close any task without
+review with --as human --force. Changing an existing verifier needs --force.
 Also: blocked (waiting on something outside the board), needs-human, cancelled. Tasks that depend
 on a cancelled task stay open but never become ready; `check` and `next` warn about them so
 someone re-plans them. Dependency cycles are refused by `set` and reported as errors by `check`.
@@ -37,6 +41,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WINDOWS = os.name == "nt"  # replace() on an open file fails only there: retry
 OWNERS = ("system-architect", "infra-architect", "senior-developer", "senior-tester", "human")
+VERIFIERS = ("senior-tester", "code-reviewer", "human")
+DEFAULT_VERIFIER = {  # who checks the work when --verify isn't given; never the owner
+    "senior-developer": "senior-tester",
+    "senior-tester": "code-reviewer",
+    "infra-architect": "code-reviewer",
+    "system-architect": "code-reviewer",
+    "human": "human",
+}
 STATUSES = ("open", "in-progress", "review", "done", "blocked", "needs-human", "cancelled")
 CLOSED = ("done", "cancelled")
 PRIORITIES = ("P1", "P2", "P3")
@@ -169,8 +181,11 @@ def cmd_new(root: Path, a: argparse.Namespace) -> int:
                                  ("priority", a.priority, PRIORITIES)):
         if value not in allowed:
             raise SystemExit(f"error: --{name} must be one of {', '.join(allowed)}")
-    if a.verify and a.verify not in OWNERS:
-        raise SystemExit(f"error: --verify must be one of {', '.join(OWNERS)}")
+    verify = a.verify or DEFAULT_VERIFIER[a.owner]
+    if verify not in VERIFIERS:
+        raise SystemExit(f"error: --verify must be one of {', '.join(VERIFIERS)}")
+    if verify == a.owner and a.owner != "human":
+        raise SystemExit(f"error: {a.owner} can't verify its own task; pick another --verify")
     title = clean(a.title, "--title")
     if not title:
         raise SystemExit("error: --title is empty")
@@ -185,7 +200,7 @@ def cmd_new(root: Path, a: argparse.Namespace) -> int:
     d = tasks_dir(root)
     d.mkdir(parents=True, exist_ok=True)
     meta = {"title": title, "owner": a.owner, "status": "open", "priority": a.priority, "from": a.source,
-            "verify": a.verify or "", "milestone": (a.milestone or "").strip(),
+            "verify": verify, "milestone": (a.milestone or "").strip(),
             "requirements": (a.requirements or "").strip(), "brief": (a.brief or "").strip(),
             "depends": ", ".join(deps)}
     def numbers() -> list[int]:
@@ -277,24 +292,25 @@ def cmd_next(root: Path, a: argparse.Namespace) -> int:
 def cmd_set(root: Path, a: argparse.Namespace) -> int:
     t = find(root, a.id)
     old_status, old_verify = t["status"], t["verify"]
-    if a.verify is not None:  # owner and verifier first, so status checks see the new values
-        if a.verify and a.verify not in OWNERS:
-            raise SystemExit(f"error: --verify must be one of {', '.join(OWNERS)}")
-        if old_verify and a.verify != old_verify and not a.force:  # any status: no multi-call bypass
+    if a.verify is not None:
+        if old_verify and a.verify != old_verify and not a.force:  # no quiet swap to an easier verifier
             raise SystemExit(f"error: {a.id} is verified by {old_verify}; changing the verifier needs --force")
         t.meta["verify"] = a.verify
-    new_status = a.status or old_status
-    if new_status == "review" and not t["verify"]:
-        raise SystemExit(f"error: {a.id} would be in review without a verifier; pass --verify NAME")
-    if (new_status == "done" and old_status != "done" and (old_verify or t["verify"])
-            and old_status != "review" and not a.force):
-        raise SystemExit(f"error: {a.id} must be verified by {old_verify or t['verify']} first: set status "
-                         "review (or pass --force and give the reason in the Result section)")
-    if a.force and new_status != "done" and a.verify is None:
-        print("warning: --force only applies to done or to changing the verifier", file=sys.stderr)
-    t.meta["status"] = new_status
     if a.owner:
         t.meta["owner"] = a.owner
+    if t["verify"] == t["owner"] and t["owner"] != "human":
+        raise SystemExit(f"error: {t['owner']} can't verify its own task")
+    new_status = a.status or old_status
+    if new_status == "done" and old_status != "done":
+        if a.who not in (t["verify"], "human"):
+            raise SystemExit(f"error: only the verifier ({t['verify']}) or a human can close {a.id}: "
+                             f"pass --as {t['verify']} (owners set status review instead)")
+        if old_status != "review" and not (a.who == "human" and a.force):
+            raise SystemExit(f"error: {a.id} must be in review before done "
+                             "(a human can skip that with --as human --force)")
+    if a.force and a.verify is None and new_status != "done":
+        print("warning: --force only applies to done or to changing the verifier", file=sys.stderr)
+    t.meta["status"] = new_status
     if a.priority:
         t.meta["priority"] = a.priority
     for name in ("milestone", "requirements", "brief"):
@@ -315,6 +331,19 @@ def cmd_set(root: Path, a: argparse.Namespace) -> int:
     return 0
 
 
+def review_outcome(root: Path, task_id: str, ok: bool, note: str) -> str | None:
+    """Used by .githooks/review.py: close or send back a task that code-reviewer verifies."""
+    t = find(root, task_id)
+    if t["verify"] != "code-reviewer" or t["status"] != "review":
+        return None
+    t.meta["status"] = "done" if ok else "open"
+    when = time.strftime("%Y-%m-%d")
+    outcome = "closed" if ok else "sent back"
+    t.body = t.body.rstrip("\n") + f"\n\n- {when}: {outcome} by {clean(note, 'note')}\n"
+    dump(t)
+    return f"{task_id} -> {t['status']}"
+
+
 def validate(root: Path) -> list[str]:
     errors, tasks = [], load_all(root)
     ids = [t["id"] for t in tasks]
@@ -332,8 +361,10 @@ def validate(root: Path) -> list[str]:
                              ("priority", PRIORITIES)):
             if t[key] not in allowed:
                 errors.append(f"{name}: {key} {t[key]!r} not in {', '.join(allowed)}")
-        if t["verify"] and t["verify"] not in OWNERS:
-            errors.append(f"{name}: verify {t['verify']!r} not in {', '.join(OWNERS)}")
+        if t["verify"] not in VERIFIERS:
+            errors.append(f"{name}: verify {t['verify']!r} not in {', '.join(VERIFIERS)}")
+        elif t["verify"] == t["owner"] and t["owner"] != "human":
+            errors.append(f"{name}: {t['owner']} can't verify its own task")
         if t["status"] == "review" and not t["verify"]:
             errors.append(f"{name}: status review without a verifier")
         for d in t.deps:
@@ -365,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--owner", required=True, help=", ".join(OWNERS))
     n.add_argument("--from", dest="source", required=True, help="who creates it")
     n.add_argument("--priority", default="P2", help="P1 | P2 | P3")
-    n.add_argument("--verify", help="who verifies before done (e.g. senior-tester)")
+    n.add_argument("--verify", choices=VERIFIERS, help="who closes it (default: by owner, never the owner)")
     n.add_argument("--milestone")
     n.add_argument("--requirements", help="comma-separated IDs, e.g. TWN-RT-01,UPD-03")
     n.add_argument("--brief", help="path of the design brief or ADR")
@@ -380,13 +411,14 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("id")
     st.add_argument("--status", choices=STATUSES)
     st.add_argument("--owner", choices=OWNERS)
-    st.add_argument("--verify", help="verifier, or an empty string to remove it")
+    st.add_argument("--verify", choices=VERIFIERS, help="change the verifier (needs --force once set)")
+    st.add_argument("--as", dest="who", choices=VERIFIERS, help="who sets the status (done: the verifier or human)")
     st.add_argument("--priority", choices=PRIORITIES)
     st.add_argument("--milestone")
     st.add_argument("--requirements")
     st.add_argument("--brief")
     st.add_argument("--depends", help="replaces the dependency list (comma-separated IDs)")
-    st.add_argument("--force", action="store_true", help="allow done without the verifier's review, or change/clear an existing verifier")
+    st.add_argument("--force", action="store_true", help="human: done without review; anyone: change the verifier")
     sub.add_parser("check", help="validate all task files")
     a = ap.parse_args(argv)
     root = a.root.resolve()

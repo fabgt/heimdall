@@ -28,11 +28,24 @@ python tools/tasks/tasks.py next senior-developer       # what this agent should
 python tools/tasks/tasks.py new --from system-architect --owner senior-developer \
     --title "Implement sensor-ingest MQTT endpoint" --priority P1 --milestone M3 \
     --requirements TWN-RT-01 --brief docs/design/briefs/0001-m3-live-state.md --verify senior-tester
-python tools/tasks/tasks.py set T-0003 --status review
+python tools/tasks/tasks.py set T-0003 --status review                   # owner: work finished
+python tools/tasks/tasks.py set T-0003 --status done --as senior-tester  # only the verifier or a human
 python tools/tasks/tasks.py check                       # validate all task files
 ```
 
 To dispatch, say for example: "use the senior-developer agent to run its next task".
+
+## Who closes a task
+
+No agent closes its own work. Every task has a verifier, chosen from the owner unless `--verify` says otherwise:
+
+| Owner | Verifier (default) | How it gets closed |
+|---|---|---|
+| senior-developer | senior-tester | The tester checks the acceptance criteria, then `set --status done --as senior-tester`, or sends it back to `open`. |
+| infra-architect, system-architect, senior-tester | code-reviewer | The pre-push review gets the criteria of every task in `review` that the pushed commits mention (`T-NNNN`). No critical or major finding and criteria met: `done`. Otherwise back to `open`, with the reason in the task's Result. Commit the updated `docs/tasks/` files afterwards. |
+| human | human | You. |
+
+A human can always close a task, even without review: `--as human --force`. A push whose commits were all triaged as trivial skips the deep review, so its tasks stay in `review`; the hook prints the manual review command that closes them. `REVIEW_TASKS=0` stops the review from touching tasks.
 
 ## Status
 

@@ -58,7 +58,8 @@ class TaskBoardTests(unittest.TestCase):
                  "--verify", "senior-tester")                                             # T-0002
         self.new("Low prio cleanup", "senior-developer", "--priority", "P3")              # T-0003
         self.assertEqual(tasks.pick_next(self.root, "senior-developer")["id"], "T-0003")  # T-0002 blocked
-        self.run_cmd("set", "T-0001", "--status", "done")
+        self.run_cmd("set", "T-0001", "--status", "review")
+        self.run_cmd("set", "T-0001", "--status", "done", "--as", "code-reviewer")
         self.assertEqual(tasks.pick_next(self.root, "senior-developer")["id"], "T-0002")  # P2 before P3
         self.run_cmd("set", "T-0002", "--status", "review")
         self.assertEqual(tasks.pick_next(self.root, "senior-tester")["id"], "T-0002")     # verify it
@@ -66,16 +67,22 @@ class TaskBoardTests(unittest.TestCase):
         self.assertEqual(tasks.pick_next(self.root, "senior-developer")["id"], "T-0003")
         self.assertIsNone(tasks.pick_next(self.root, "human"))
 
-    def test_review_needs_a_verifier(self):
-        self.new("No verifier")
-        with self.assertRaises(SystemExit):
-            self.run_cmd("set", "T-0001", "--status", "review")
+    def test_every_task_gets_a_verifier_that_is_not_its_owner(self):
+        for owner, expected in tasks.DEFAULT_VERIFIER.items():
+            with self.subTest(owner=owner):
+                path = self.new(f"Task for {owner}", owner)
+                self.assertEqual(tasks.parse(self.root / path)["verify"], expected)
+        with self.assertRaises(SystemExit):  # an owner never verifies its own work
+            self.new("Self check", "senior-tester", "--verify", "senior-tester")
+        with self.assertRaises(SystemExit):  # reassigning the owner to the verifier is refused too
+            self.run_cmd("set", "T-0001", "--owner", "senior-tester")
 
     def test_set_keeps_body_and_list_filters(self):
         path = self.root / self.new("Keep my notes")
         path.write_text(path.read_text(encoding="utf-8").replace("<Constraints", "Use NATS. <Constraints"),
                         encoding="utf-8")
-        self.run_cmd("set", "T-0001", "--status", "done")
+        self.run_cmd("set", "T-0001", "--status", "review")
+        self.run_cmd("set", "T-0001", "--status", "done", "--as", "senior-tester")
         self.assertIn("Use NATS.", path.read_text(encoding="utf-8"))
         self.assertIn("No matching", self.run_cmd("list")[1])
         self.assertIn("T-0001", self.run_cmd("list", "--all")[1])
@@ -95,17 +102,39 @@ class TaskBoardTests(unittest.TestCase):
             self.assertIn(fragment, joined)
         self.assertEqual(self.run_cmd("check")[0], 1)
 
-    def test_done_requires_review_when_verifier_set(self):
-        self.new("Needs check", "senior-developer", "--verify", "senior-tester")
-        with self.assertRaises(SystemExit):
-            self.run_cmd("set", "T-0001", "--status", "done")
-        self.run_cmd("set", "T-0001", "--status", "done", "--force")
+    def test_only_the_verifier_or_a_human_closes_and_only_from_review(self):
+        self.new("Needs check", "senior-developer")  # verified by senior-tester
+        for args in ([], ["--as", "senior-tester"], ["--as", "senior-tester", "--force"],
+                     ["--as", "human"]):  # not in review yet
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.run_cmd("set", "T-0001", "--status", "done", *args)
+        self.run_cmd("set", "T-0001", "--status", "done", "--as", "human", "--force")  # human override
         self.assertEqual(tasks.find(self.root, "T-0001")["status"], "done")
-        self.new("Checked", "senior-developer", "--verify", "senior-tester")
+        self.new("Checked", "senior-developer")
         self.run_cmd("set", "T-0002", "--status", "review")
         self.assertIn("should verify T-0002", self.run_cmd("next", "senior-tester")[1])
-        self.run_cmd("set", "T-0002", "--status", "done")
+        for who in ("code-reviewer", None):  # the wrong verifier, or nobody
+            with self.subTest(who=who), self.assertRaises(SystemExit):
+                self.run_cmd("set", "T-0002", "--status", "done", *(["--as", who] if who else []))
+        self.run_cmd("set", "T-0002", "--status", "done", "--as", "senior-tester")
         self.assertEqual(tasks.find(self.root, "T-0002")["status"], "done")
+
+    def test_review_outcome_closes_or_sends_back_code_reviewer_tasks(self):
+        self.new("Infra change", "infra-architect")   # verified by code-reviewer
+        self.new("Dev change", "senior-developer")    # verified by senior-tester
+        self.new("Infra again", "infra-architect")
+        for i in ("T-0001", "T-0002", "T-0003"):
+            self.run_cmd("set", i, "--status", "review")
+        self.assertEqual(tasks.review_outcome(self.root, "T-0001", True, "code-reviewer (r.html): ok"),
+                         "T-0001 -> done")
+        self.assertIsNone(tasks.review_outcome(self.root, "T-0002", True, "x"))  # tester's task: untouched
+        self.assertEqual(tasks.review_outcome(self.root, "T-0003", False, "code-reviewer: 1 major"),
+                         "T-0003 -> open")
+        self.assertIsNone(tasks.review_outcome(self.root, "T-0003", True, "x"))  # no longer in review
+        body = tasks.find(self.root, "T-0001").body
+        self.assertIn("closed by code-reviewer (r.html): ok", body)
+        self.assertIn("sent back by code-reviewer: 1 major", tasks.find(self.root, "T-0003").body)
+        self.assertEqual(tasks.validate(self.root), [])
 
     def test_cancelled_dependency_is_reported(self):
         self.new("Will be cancelled", "infra-architect")
@@ -184,29 +213,16 @@ class TaskBoardTests(unittest.TestCase):
             with self.subTest(title=repr(title)), self.assertRaises(SystemExit):
                 self.new(title)
 
-    def test_verifier_changes_and_status_in_one_call(self):
-        self.new("Ship it")
-        self.run_cmd("set", "T-0001", "--verify", "senior-tester", "--status", "review")
-        self.assertEqual(tasks.find(self.root, "T-0001")["status"], "review")
-        with self.assertRaises(SystemExit):  # would orphan the review
-            self.run_cmd("set", "T-0001", "--verify", "")
-        self.new("Sneaky", "senior-developer", "--verify", "senior-tester")
-        self.run_cmd("set", "T-0002", "--status", "in-progress")
-        with self.assertRaises(SystemExit):  # clearing the verifier doesn't skip the review
-            self.run_cmd("set", "T-0002", "--verify", "", "--status", "done")
-        with self.assertRaises(SystemExit):  # changing an existing verifier needs --force
-            self.run_cmd("set", "T-0002", "--verify", "")
-        self.run_cmd("set", "T-0002", "--verify", "", "--force")
-        self.assertEqual(tasks.find(self.root, "T-0002")["verify"], "")
-        self.new("Bypass", "senior-developer", "--verify", "senior-tester")
-        self.run_cmd("set", "T-0003", "--status", "in-progress")
-        self.run_cmd("set", "T-0003", "--status", "open")  # moving back doesn't open a loophole
-        with self.assertRaises(SystemExit):
-            self.run_cmd("set", "T-0003", "--verify", "")
-        self.run_cmd("set", "T-0003", "--verify", "human", "--force")
-        self.assertEqual(tasks.find(self.root, "T-0003")["verify"], "human")
-        with self.assertRaises(SystemExit):  # --force can't leave a review without a verifier
-            self.run_cmd("set", "T-0001", "--verify", "", "--force")
+    def test_changing_the_verifier(self):
+        self.new("Ship it")  # verified by senior-tester
+        for args in (["--verify", ""], ["--verify", "code-reviewer"]):  # empty isn't a verifier; swap needs --force
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.run_cmd("set", "T-0001", *args)
+        self.run_cmd("set", "T-0001", "--verify", "code-reviewer", "--force", "--status", "review")
+        t = tasks.find(self.root, "T-0001")
+        self.assertEqual((t["verify"], t["status"]), ("code-reviewer", "review"))
+        with self.assertRaises(SystemExit):  # the old verifier can't close it any more
+            self.run_cmd("set", "T-0001", "--status", "done", "--as", "senior-tester")
 
     def test_unknown_header_keys_are_kept(self):
         path = self.root / self.new("Custom header")
@@ -257,7 +273,8 @@ class TaskBoardTests(unittest.TestCase):
                 state["raised"] = True
                 (self.root / "docs/tasks/T-0002-someone-else.md").write_bytes(
                     tasks.render(tasks.Task(Path(file), {"id": "T-0002", "title": "x", "owner": "human",
-                                                          "status": "open", "priority": "P2", "from": "human"})))
+                                                          "status": "open", "priority": "P2", "from": "human",
+                                                          "verify": "human"})))
                 raise FileExistsError(file)
             return real_open(file, mode, *args, **kwargs)
 

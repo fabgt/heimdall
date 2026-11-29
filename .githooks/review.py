@@ -27,6 +27,7 @@ import argparse
 import datetime as dt
 import glob
 import html
+import importlib.util
 import json
 import os
 import re
@@ -110,10 +111,25 @@ DEEP_SCHEMA = {
         "positives": _STR_LIST,
         "not_checked": _STR_LIST,
         "questions": _STR_LIST,
+        "tasks": {  # only when the prompt lists tasks for you to verify
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id", "criteria_met", "note"],
+                "properties": {
+                    "id": {"type": "string"},
+                    "criteria_met": {"type": "boolean"},
+                    "note": {"type": "string"},
+                },
+            },
+        },
     },
 }
 
 SEVERITIES = ["critical", "major", "minor", "nit"]
+TASK_REF = re.compile(r"\bT-\d{4}\b")
+TASK_CRITERIA_MAX = 1500  # characters of acceptance criteria per task in the prompt
 
 
 # --------------------------------------------------------------------------- git
@@ -301,8 +317,92 @@ def build_prompt(mode: str, event: str, base: str, head: str, commits: list[dict
     if skipped:
         lines += ["", "Not included in the diff below because of the size cap (read them only if needed):",
                   *[f"- {p}" for p in skipped]]
+    if mode == "deep":
+        lines += task_prompt(base, head)
     lines += ["", "Lock and minified files are excluded from the diff.", "", "Diff:", "```diff", diff, "```"]
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------------- tasks
+
+def task_module():
+    """tools/tasks/tasks.py of the repository under review, or None when it has none."""
+    path = Path(git("rev-parse", "--show-toplevel").strip()) / "tools" / "tasks" / "tasks.py"
+    if not path.is_file():
+        return None
+    name = "heimdall_tasks"
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod  # dataclasses look their module up here
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return mod
+
+
+def referenced_task_ids(base: str, head: str) -> list[str]:
+    rng = head if base == "-" else f"{base}..{head}"
+    return sorted(set(TASK_REF.findall(git("log", "--format=%B", rng, check=False))))
+
+
+def tasks_to_verify(base: str, head: str) -> list:
+    """Tasks mentioned in the commits that code-reviewer verifies and that wait for review."""
+    ids = referenced_task_ids(base, head)
+    mod = task_module() if ids else None
+    if mod is None:
+        return []
+    root = Path(git("rev-parse", "--show-toplevel").strip())
+    found = []
+    for task_id in ids:
+        try:
+            t = mod.find(root, task_id)
+        except SystemExit:
+            continue
+        if t["verify"] == "code-reviewer" and t["status"] == "review":
+            found.append(t)
+    return found
+
+
+def task_prompt(base: str, head: str) -> list[str]:
+    tasks = tasks_to_verify(base, head)
+    if not tasks:
+        return []
+    lines = ["", "Tasks to verify (you are their verifier). For each, add an entry to `tasks` with its id, "
+             "`criteria_met` (true only if this change demonstrably meets every acceptance criterion) and a "
+             "one-sentence `note`:"]
+    for t in tasks:
+        m = re.search(r"## Acceptance criteria\s*\n(.*?)(?:\n## |\Z)", t.body, re.S)
+        criteria = (m.group(1).strip() if m else "(no acceptance criteria section)")[:TASK_CRITERIA_MAX]
+        lines += ["", f"{t['id']}: {t['title']} ({t.path.name})", criteria]
+    return lines
+
+
+def apply_task_verdicts(summary: dict) -> None:
+    """Close (or send back) the code-reviewer tasks the review judged. Deterministic: no model call."""
+    if os.environ.get("REVIEW_TASKS") == "0" or not summary.get("tasks"):
+        return
+    mod = task_module()
+    if mod is None:
+        return
+    root = Path(git("rev-parse", "--show-toplevel").strip())
+    clean = summary.get("critical", 1) == 0 and summary.get("major", 1) == 0
+    changed = []
+    for t in summary["tasks"]:
+        ok = clean and t["criteria_met"]
+        why = t["note"] or ("acceptance criteria met" if t["criteria_met"] else "acceptance criteria not met")
+        if not clean:
+            why = f"{summary['critical']} critical and {summary['major']} major findings; {why}"
+        try:
+            outcome = mod.review_outcome(root, t["id"], ok, f"code-reviewer ({summary['report']}): {why}")
+        except SystemExit as exc:
+            log(f"review: task {t['id']}: {exc}")
+            continue
+        if outcome:
+            changed.append(outcome)
+    if changed:
+        log(f"review: tasks updated: {', '.join(changed)}. Commit docs/tasks/ to record it.")
 
 
 def line_delta(f: dict) -> str:
@@ -383,7 +483,7 @@ def run_review(event: str, base: str, head: str, mode: str) -> dict | None:
         counts = {s: sum(1 for f in result["findings"] if f["severity"] == s) for s in SEVERITIES}
         verdict = "blocking" if counts["critical"] else "changes-requested" if counts["major"] else "ok"
         summary = {"kind": "REVIEW", "verdict": verdict, **counts, "questions": len(result["questions"]),
-                   "cost": meta["cost"], "report": rel(report)}
+                   "cost": meta["cost"], "report": rel(report), "tasks": result["tasks"]}
         try:  # the verdict (which may block the push) must survive any problem writing files
             write_atomic(report, render_deep(ctx, result, meta, counts, verdict))
             write_atomic(deep_cache_path(base_full, head_full), json.dumps(summary))
@@ -452,6 +552,10 @@ def normalize_deep(r: dict) -> dict:
         "positives": _texts(r.get("positives")),
         "not_checked": _texts(r.get("not_checked")),
         "questions": questions,
+        "tasks": [{"id": _text(t.get("id")).strip(), "criteria_met": t.get("criteria_met") is True,
+                   "note": _text(t.get("note"))}
+                  for t in r.get("tasks") or []
+                  if isinstance(t, dict) and TASK_REF.fullmatch(_text(t.get("id")).strip())],
     }
 
 
@@ -538,12 +642,21 @@ def hook_pre_push(remote: str) -> int:
         if os.environ.get("FORCE_REVIEW") != "1" and all_triaged_trivial(shas):
             log(f"review: all {len(shas)} commit(s) were triaged as trivial; deep review skipped "
                 "(FORCE_REVIEW=1 to run it).")
+            waiting = [t["id"] for t in tasks_to_verify(base, local_sha)]
+            if waiting:
+                log(f"review: {', '.join(waiting)} wait for code-reviewer; only a deep review closes them. "
+                    f"Run: sh .githooks/review.sh manual {base[:7]} {local_sha[:7]} deep")
             continue
         try:
             summary = run_review("pre-push", base, local_sha, "deep")
         except Exception as exc:  # noqa: BLE001 - reviewer failure never blocks, but keeps earlier blocks
             log(f"review: error reviewing {local_ref} ({type(exc).__name__}): {exc}")
             continue
+        if summary:
+            try:
+                apply_task_verdicts(summary)
+            except Exception as exc:  # noqa: BLE001 - task bookkeeping never changes the push outcome
+                log(f"review: could not update tasks ({type(exc).__name__}): {exc}")
         if summary and os.environ.get("REVIEW_BLOCK", "1") != "0" and summary["verdict"] == "blocking":
             log(f"review: push blocked: critical findings in {local_ref.removeprefix('refs/heads/')}. "
                 "Fix them, or push anyway with REVIEW_BLOCK=0. See .reviews/latest.html")
@@ -639,6 +752,14 @@ def render_triage(ctx: dict, r: dict, meta: dict) -> str:
     return page(f"Triage {ctx['range']}: {label}", body, meta)
 
 
+def task_section(r: dict) -> str:
+    if not r.get("tasks"):
+        return ""
+    items = ["%s: %s. %s" % (t["id"], "criteria met" if t["criteria_met"] else "not met", t["note"])
+             for t in r["tasks"]]
+    return "<h2>Tasks verified</h2>" + ul(items)
+
+
 def render_deep(ctx: dict, r: dict, meta: dict, counts: dict, verdict: str) -> str:
     findings = sorted(r["findings"], key=lambda f: (SEVERITIES.index(f["severity"]), f["file"], f["line"]))
     cards = "".join(
@@ -663,6 +784,7 @@ def render_deep(ctx: dict, r: dict, meta: dict, counts: dict, verdict: str) -> s
             + f"<div class=\"counts\">{count_boxes}</div>"
             + f"<h2>Summary</h2><p>{e(r['summary'])}</p>"
             + (f"<h2>Questions for you</h2>{ul(r['questions'])}" if r["questions"] else "")
+            + task_section(r)
             + f"<h2>Findings</h2>{cards}"
             + f"<h2>Commits</h2><div class=\"table-wrap\"><table><tr><th>Commit</th><th>Author</th><th>Message</th></tr>{commit_rows}</table></div>"
             + f"<h2>Files</h2><div class=\"table-wrap\"><table><tr><th>File</th><th>Change</th><th>Lines</th><th>Findings</th></tr>{file_rows}</table></div>"
@@ -692,7 +814,10 @@ def main(argv: list[str] | None = None) -> int:
     os.chdir(git("rev-parse", "--show-toplevel").strip())
     try:
         if args.cmd == "run":
-            return 0 if run_review(args.event, args.base, args.head, args.mode) else 2
+            summary = run_review(args.event, args.base, args.head, args.mode)
+            if summary and args.mode == "deep":
+                apply_task_verdicts(summary)
+            return 0 if summary else 2
         if args.name == "post-commit":
             return hook_post_commit(args.arg)
         return hook_pre_push(args.arg or "origin")

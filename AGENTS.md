@@ -53,7 +53,7 @@ TODO: update once the first services exist.
 - **Languages:** TODO (proposed: Python + FastAPI for API services, TypeScript + Three.js for the portal).
 - **Style:** TODO (formatter, linter, naming).
 - **Tests:** every change to behaviour comes with tests. TODO: framework and location.
-- **Commits / PRs:** TODO (message format, branch naming). Reference requirement IDs.
+- **Commits / PRs:** TODO (message format, branch naming). Reference requirement IDs, and the task ID (`T-NNNN`) when the commit works on a board task: the pre-push review uses it to verify and close code-reviewer tasks.
 
 ## Architecture rules (always apply)
 

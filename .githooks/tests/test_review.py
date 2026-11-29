@@ -320,6 +320,89 @@ class RepoTests(unittest.TestCase):
         self.assertEqual(code, 2)
 
 
+class TaskVerdicts(unittest.TestCase):
+    """The pre-push review closes or sends back tasks that code-reviewer verifies."""
+
+    TASKS_PY = Path(__file__).resolve().parents[2] / "tools" / "tasks" / "tasks.py"
+
+    fake_agent = RepoTests.fake_agent
+    pre_push = RepoTests.pre_push
+    tearDown = RepoTests.tearDown
+
+    def setUp(self):
+        RepoTests.setUp(self)
+        self.base = self.repo.commit({"tools/tasks/tasks.py": self.TASKS_PY.read_text(encoding="utf-8")}, "board")
+        self.tasks = review.task_module()
+        root = self.repo.path
+        for owner, title in (("infra-architect", "Bus config"), ("senior-developer", "Ingest"),
+                             ("infra-architect", "Untouched")):
+            quiet(self.tasks.main, ["--root", str(root), "new", "--owner", owner, "--from", "human", "--title", title])
+        for task_id in ("T-0001", "T-0002", "T-0003"):
+            quiet(self.tasks.main, ["--root", str(root), "set", task_id, "--status", "review"])
+        path = self.tasks.find(root, "T-0001").path
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            "- [ ] <Observable", "- [ ] Bus retains 24 h of events\n- [ ] <Observable"), encoding="utf-8")
+        self.base = self.repo.commit({}, "tasks in review")
+
+    def status(self, task_id: str) -> str:
+        return self.tasks.find(self.repo.path, task_id)["status"]
+
+    def verdict(self, *findings, met=True) -> dict:
+        r = deep_result(*findings)
+        r["tasks"] = [{"id": "T-0001", "criteria_met": met, "note": "retention set to 24 h"},
+                      {"id": "T-0002", "criteria_met": True, "note": "tester's task"},
+                      {"id": "bogus", "criteria_met": True, "note": "ignored"}]
+        return r
+
+    def test_prompt_lists_only_referenced_code_reviewer_tasks_in_review(self):
+        head = self.repo.commit({"app.py": "print(2)\n"}, "T-0001 T-0002: configure the bus")
+        prompt = review.build_prompt("deep", "pre-push", self.base, head, [], [])
+        self.assertIn("T-0001: Bus config", prompt)
+        self.assertIn("Bus retains 24 h of events", prompt)
+        self.assertNotIn("T-0002", prompt.split("Tasks to verify", 1)[1].split("Diff:")[0])  # tester verifies it
+        self.assertNotIn("T-0003", prompt)  # not referenced
+        self.assertNotIn("Tasks to verify", review.build_prompt("triage", "x", self.base, head, [], []))
+
+    def test_clean_review_closes_the_task(self):
+        head = self.repo.commit({"app.py": "print(3)\n"}, "Configure bus (T-0001)")
+        self.assertEqual(self.pre_push(head, self.verdict(finding("minor")))[0], 0)
+        self.assertEqual([self.status(i) for i in ("T-0001", "T-0002", "T-0003")], ["done", "review", "review"])
+        self.assertIn("closed by code-reviewer", self.tasks.find(self.repo.path, "T-0001").body)
+
+    def test_major_finding_or_unmet_criteria_send_it_back(self):
+        head = self.repo.commit({"app.py": "print(4)\n"}, "T-0001")
+        self.pre_push(head, self.verdict(finding("major")))
+        self.assertEqual(self.status("T-0001"), "open")
+        self.assertIn("1 major", self.tasks.find(self.repo.path, "T-0001").body)
+        quiet(self.tasks.main, ["--root", str(self.repo.path), "set", "T-0001", "--status", "review"])
+        head = self.repo.commit({"app.py": "print(5)\n"}, "T-0001 again")
+        self.pre_push(head, self.verdict(met=False))
+        self.assertEqual(self.status("T-0001"), "open")
+
+    def test_trivial_push_leaves_task_in_review_with_a_hint(self):
+        head = self.repo.commit({"docs/a.md": "x\n"}, "T-0001: note")
+        quiet(review.hook_post_commit, head)
+        patcher, calls = self.fake_agent(self.verdict())
+        err = io.StringIO()
+        stdin = io.StringIO(f"refs/heads/main {head} refs/heads/main {self.base}\n")
+        with patcher, mock.patch.object(sys, "stdin", stdin), contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()):
+            review.hook_pre_push("origin")
+        self.assertEqual(len(calls), 0)
+        self.assertEqual(self.status("T-0001"), "review")
+        self.assertIn("T-0001 wait for code-reviewer", err.getvalue())
+
+    def test_tasks_can_be_left_alone(self):
+        head = self.repo.commit({"app.py": "print(6)\n"}, "T-0001")
+        self.pre_push(head, self.verdict(), REVIEW_TASKS="0")
+        self.assertEqual(self.status("T-0001"), "review")
+
+    def test_normalize_keeps_only_valid_task_entries(self):
+        r = review.normalize_deep({**deep_result(), "tasks": [
+            {"id": "T-0001", "criteria_met": "yes", "note": 1}, {"id": "x"}, "junk"]})
+        self.assertEqual(r["tasks"], [{"id": "T-0001", "criteria_met": False, "note": "1"}])
+
+
 class RunAgentParsing(unittest.TestCase):
     """run_agent with a fake CLI: structured_output, text fallback, and errors."""
 
