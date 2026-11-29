@@ -260,21 +260,39 @@ class TaskBoardTests(unittest.TestCase):
             "cd tools/tasks && python tasks.py set T-0001 --status done --as human",
             "python tools\\tasks\\tasks.py set T-0001 --status done --as human",
             "& python tools/tasks/tasks.py set T-0001 --status done --as \"human\"",
+            "python tools/tasks/tasks.py set T-0001 --status done \"--as\" human",
+            "python tools/tasks/tasks.py set T-0001 --status done '--as' 'human'",
+        ]
+        # Known side effect of the broad pattern (a guard against mistakes, not a security boundary): a command
+        # that sets --as and mentions "human" later is denied too. Rare, since --as only matters for done.
+        also_denied = [
+            "python tools/tasks/tasks.py set T-0001 --as senior-tester --status done --owner human",
         ]
         allowed = [
             "python tools/tasks/tasks.py set T-0001 --status done --as senior-tester",
             "python tools/tasks/tasks.py list",
             "python tools/tasks/tasks.py new --owner human --from system-architect --title x",
+            "python tools/tasks/tasks.py list --owner human",
         ]
         for tool in ("Bash", "PowerShell"):
-            for command in blocked:
+            for command in blocked + also_denied:
                 with self.subTest(tool=tool, command=command):
                     self.assertTrue(denied(tool, command))
             for command in allowed:
                 with self.subTest(tool=tool, command=command):
                     self.assertFalse(denied(tool, command))
-        with self.assertRaises(SystemExit):  # no abbreviations: `--a human` can't dodge the rule
-            self.run_cmd("set", "T-0001", "--a", "human")
+
+    def test_abbreviated_options_are_rejected(self):
+        """`--a human` must not expand to `--as human` and slip past the deny rule."""
+        self.new("In review")
+        self.run_cmd("set", "T-0001", "--status", "review")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            self.run_cmd("set", "T-0001", "--status", "done", "--a", "human", "--force")
+        self.assertEqual(cm.exception.code, 2)  # argparse usage error, not a task-board error
+        self.assertIn("unrecognized arguments", err.getvalue())
+        self.assertEqual(tasks.find(self.root, "T-0001")["status"], "review")
+
     def test_changing_the_verifier(self):
         self.new("Ship it")  # verified by senior-tester
         for args in (["--verify", ""], ["--verify", "code-reviewer"]):  # empty isn't a verifier; swap needs --force
