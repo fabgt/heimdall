@@ -25,7 +25,10 @@ verifier or a human can set done, from review:
   python tools/tasks/tasks.py set T-0003 --status done --as senior-tester
 Tasks verified by code-reviewer are closed (or sent back) by the pre-push review in
 .githooks/review.py, from commits that mention the task ID. A human may close any task without
-review with --as human --force. Changing an existing verifier needs --force.
+review with --as human --force. Changing an existing verifier needs --force; for a task in review, or
+escalated from it, only a human can (--as human --force). Anyone may escalate a task in review to
+blocked or needs-human; it is then marked `escalated: review` and returns only to review unless its
+verifier or a human decides otherwise.
 Also: blocked (waiting on something outside the board), needs-human, cancelled. Tasks that depend
 on a cancelled task stay open but never become ready; `check` and `next` warn about them so
 someone re-plans them. Dependency cycles are refused by `set` and reported as errors by `check`.
@@ -390,8 +393,10 @@ def cmd_set(root: Path, a: argparse.Namespace) -> int:
     elif new_status not in ("blocked", "needs-human"):
         t.meta.pop("escalated", None)  # back in review, or the verifier / a human decided
     leaving_review = sends_back or (old_status == "review" and new_status == "done")
-    if a.who and not leaving_review and (new_status != "done" or old_status == "done"):
-        print("warning: --as only matters when closing a task or sending it back from review", file=sys.stderr)
+    human_verifier_change = a.who == "human" and a.verify is not None and a.verify != old_verify and from_review
+    if a.who and not leaving_review and not human_verifier_change and (new_status != "done" or old_status == "done"):
+        print("warning: --as only matters when closing a task, sending it back from review, or changing the "
+              "verifier of a task in review", file=sys.stderr)
     if a.force and a.verify is None and new_status != "done":
         print("warning: --force only applies to done or to changing the verifier", file=sys.stderr)
     t.meta["status"] = new_status
@@ -452,6 +457,12 @@ def validate(root: Path) -> list[str]:
             errors.append(f"{name}: verify {t['verify']!r} not in {', '.join(VERIFIERS)}")
         elif t["verify"] == t["owner"] and t["owner"] != "human":
             errors.append(f"{name}: {t['owner']} can't verify its own task")
+        if "escalated" in t.meta:
+            if t["escalated"] != "review":
+                errors.append(f"{name}: escalated {t['escalated']!r} must be 'review'")
+            elif t["status"] not in ("blocked", "needs-human"):
+                errors.append(f"{name}: escalated from review but status is {t['status']!r}; "
+                              "remove the escalated line or set blocked / needs-human")
         for d in t.deps:
             if d not in ids:
                 errors.append(f"{name}: unknown dependency {d}")

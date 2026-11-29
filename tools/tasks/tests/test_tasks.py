@@ -165,11 +165,27 @@ class TaskBoardTests(unittest.TestCase):
         for args in (["--force"], ["--force", "--as", "senior-tester"]):
             with self.subTest(args=args), self.assertRaises(SystemExit):
                 self.run_cmd("set", "T-0001", "--verify", "code-reviewer", *args)
-        self.run_cmd("set", "T-0001", "--verify", "code-reviewer", "--force", "--as", "human")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.run_cmd("set", "T-0001", "--verify", "code-reviewer", "--force", "--as", "human")
         self.assertEqual(tasks.find(self.root, "T-0001")["verify"], "code-reviewer")
+        self.assertNotIn("--as only matters", err.getvalue())  # --as was needed here: no misleading warning
         self.new("Not in review", "senior-developer")                   # outside review --force is enough
         self.run_cmd("set", "T-0002", "--verify", "code-reviewer", "--force")
         self.assertEqual(tasks.find(self.root, "T-0002")["verify"], "code-reviewer")
+
+    def test_check_validates_the_escalated_field(self):
+        path = self.root / self.new("Hand edited")
+        text = path.read_text(encoding="utf-8")
+        for header, fragment in (("escalated: review\n", "escalated from review but status is 'open'"),
+                                 ("escalated: yes\n", "escalated 'yes' must be 'review'")):
+            with self.subTest(header=header):
+                path.write_text(text.replace("depends: \n", "depends: \n" + header), encoding="utf-8")
+                self.assertTrue(any(fragment in e for e in tasks.validate(self.root)), tasks.validate(self.root))
+        self.run_cmd("set", "T-0001", "--status", "review")  # a real escalation validates cleanly
+        path.write_text(path.read_text(encoding="utf-8").replace("escalated: yes\n", ""), encoding="utf-8")
+        self.run_cmd("set", "T-0001", "--status", "blocked")
+        self.assertEqual(tasks.validate(self.root), [])
 
     def test_anyone_can_escalate_a_task_in_review(self):
         self.new("Waiting on a decision", "senior-developer")
