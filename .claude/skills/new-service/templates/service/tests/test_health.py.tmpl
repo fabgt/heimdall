@@ -1,0 +1,35 @@
+from fastapi.testclient import TestClient
+
+from __PACKAGE_NAME__.config import Settings
+from __PACKAGE_NAME__.main import create_app
+
+
+def make_app():
+    return create_app(Settings(version="test"))
+
+
+def test_not_ready_before_startup():
+    # Without the context manager, lifespan startup has not run.
+    client = TestClient(make_app())
+    assert client.get("/readyz").status_code == 503
+
+
+def test_live_and_ready_after_startup():
+    with TestClient(make_app()) as client:
+        assert client.get("/healthz").json() == {"status": "ok"}
+        assert client.get("/readyz").status_code == 200
+
+
+def test_not_ready_after_shutdown():
+    app = make_app()
+    with TestClient(app):
+        assert app.state.health.ready
+    assert not app.state.health.ready
+
+
+def test_metrics_exposed():
+    with TestClient(make_app()) as client:
+        client.get("/healthz")
+        body = client.get("/metrics/").text
+        assert "http_requests_total" in body
+        assert 'route="/healthz"' in body

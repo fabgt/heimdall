@@ -1,0 +1,24 @@
+"""Configuration, read from environment variables only (12-factor)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Settings:
+    service_name: str = "__SERVICE_NAME__"
+    version: str = "0.0.0"
+    log_level: str = "INFO"
+    otel_endpoint: str | None = None
+    # TODO: add service-specific settings here (bus URL, database DSN, ...).
+    # Secrets come from Kubernetes Secrets via env vars; never hard-code them.
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        return cls(
+            version=os.getenv("SERVICE_VERSION", "0.0.0"),
+            log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
+            otel_endpoint=os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT") or None,
+        )

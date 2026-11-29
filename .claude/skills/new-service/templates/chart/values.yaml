@@ -1,0 +1,40 @@
+image:
+  # TODO: set the registry once chosen (e.g. ghcr.io/<org>/heimdall/__SERVICE_NAME__).
+  repository: heimdall/__SERVICE_NAME__
+  tag: ""            # defaults to the chart appVersion
+  pullPolicy: IfNotPresent
+
+# Used only when autoscaling is disabled. Never below 2 (UPD-02).
+replicaCount: 2
+
+autoscaling:         # PLT-05
+  enabled: true
+  minReplicas: 2     # never below 2 (UPD-02)
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget: # UPD-02
+  minAvailable: 1
+
+service:
+  port: 8080
+
+# Shutdown timing (UPD-04): preStopSleepSeconds + uvicorn graceful timeout (20 s)
+# must stay below terminationGracePeriodSeconds.
+terminationGracePeriodSeconds: 30
+preStopSleepSeconds: 5
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+
+logLevel: INFO
+otelEndpoint: ""     # OTLP/HTTP endpoint; tracing is off when empty
+
+# Extra environment variables, e.g. from Secrets:
+# - name: DATABASE_URL
+#   valueFrom: { secretKeyRef: { name: __SERVICE_NAME__-db, key: url } }
+env: []

@@ -1,0 +1,11 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "__SERVICE_NAME__.fullname" . }}
+  labels:
+    {{- include "__SERVICE_NAME__.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "__SERVICE_NAME__.selectorLabels" . | nindent 6 }}
