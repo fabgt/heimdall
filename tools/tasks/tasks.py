@@ -16,16 +16,20 @@ Usage:
 
 Status flow: open -> in-progress -> review (if --verify is set) -> done. A task with a verifier
 can't go to done without review unless --force is given.
-Also: blocked (waiting on something outside the board), needs-human, cancelled. Dependants of a
-cancelled task stay blocked; `check` and `next` report them so someone re-plans them.
+Also: blocked (waiting on something outside the board), needs-human, cancelled. Tasks that depend
+on a cancelled task stay open but never become ready; `check` and `next` warn about them so
+someone re-plans them. Dependency cycles are refused by `set` and reported as errors by `check`.
 Stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
+import random
 import re
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -88,7 +92,7 @@ def parse(path: Path) -> Task:
     if not m:
         return Task(path, {}, text)
     meta = {}
-    for line in m.group(1).splitlines():
+    for line in m.group(1).split("\n"):  # only \n ends a header line (see clean())
         if ":" in line:
             k, v = line.split(":", 1)
             meta[k.strip()] = v.strip()
@@ -96,12 +100,19 @@ def parse(path: Path) -> Task:
 
 
 def render(task: Task) -> bytes:
-    head = "\n".join(f"{k}: {task.meta.get(k, '')}" for k in FIELDS)
+    keys = [*FIELDS, *(k for k in task.meta if k not in FIELDS)]  # keep header keys a human added
+    head = "\n".join(f"{k}: {task.meta.get(k, '')}" for k in keys)
     return f"---\n{head}\n---\n{task.body}".encode("utf-8")
 
 
 def dump(task: Task) -> None:
-    task.path.write_bytes(render(task))
+    """Atomic rewrite: readers never see a half-written file."""
+    tmp = task.path.with_name(f".{task.path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(render(task))
+        os.replace(tmp, task.path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def load_all(root: Path) -> list[Task]:
@@ -121,10 +132,24 @@ def find(root: Path, task_id: str) -> Task:
 
 
 def clean(text: str, what: str) -> str:
-    """Header values are single lines: reject newlines and other control characters."""
-    if any(ord(c) < 32 for c in text):
+    """Header values are single lines: reject control characters and every Unicode line break."""
+    if any(ord(c) < 32 for c in text) or "".join(text.splitlines()) != text:
         raise SystemExit(f"error: {what} must be a single line without control characters")
     return text.strip()
+
+
+def reaches(by_id: dict[str, Task], start: str, target: str, override: dict[str, list[str]] | None = None) -> bool:
+    """True if `target` can be reached from `start` by following dependencies."""
+    deps = lambda i: (override or {}).get(i, by_id[i].deps if i in by_id else [])  # noqa: E731
+    seen, stack = set(), list(deps(start))
+    while stack:
+        i = stack.pop()
+        if i == target:
+            return True
+        if i not in seen:
+            seen.add(i)
+            stack.extend(deps(i))
+    return False
 
 
 # ---------------------------------------------------------------------------- commands
@@ -153,8 +178,13 @@ def cmd_new(root: Path, a: argparse.Namespace) -> int:
             "verify": a.verify or "", "milestone": (a.milestone or "").strip(),
             "requirements": (a.requirements or "").strip(), "brief": (a.brief or "").strip(),
             "depends": ", ".join(deps)}
-    for _ in range(100):  # parallel `new` calls: claim the number atomically, retry on a clash
-        number = max((int(m.group(1)) for p in d.iterdir() if (m := TASK_FILE.match(p.name))), default=0) + 1
+    def numbers() -> list[int]:
+        return [int(m.group(1)) for p in d.iterdir() if (m := TASK_FILE.match(p.name))]
+
+    for attempt in range(100):  # parallel `new` calls: claim the number atomically, retry on a clash
+        if attempt:
+            time.sleep(random.uniform(0.01, 0.05))
+        number = max(numbers(), default=0) + 1
         task_id = f"T-{number:04d}"
         task = Task(d / f"{task_id}-{slug(title)}.md", {"id": task_id, **meta}, BODY)
         try:
@@ -162,7 +192,7 @@ def cmd_new(root: Path, a: argparse.Namespace) -> int:
                 fh.write(render(task))
         except FileExistsError:
             continue
-        if len(list(d.glob(f"{task_id}-*.md"))) > 1:  # another title took the same number
+        if numbers().count(number) > 1:  # another title took the same number at the same time
             task.path.unlink()
             continue
         print(task.path.relative_to(root).as_posix())
@@ -212,12 +242,12 @@ def pick_next(root: Path, owner: str) -> Task | None:
     return None
 
 
-def stalled(root: Path) -> list[str]:
-    """Open tasks that can never become ready because a dependency was cancelled."""
+def stalled(root: Path, owner: str | None = None) -> list[str]:
+    """Warnings: open tasks that can never become ready because a dependency was cancelled."""
     tasks = load_all(root)
     by_id = {t["id"]: t for t in tasks}
     return [f"{t.path.name}: depends on cancelled {d}; re-plan it (change depends or cancel it)"
-            for t in tasks if t["status"] not in CLOSED
+            for t in tasks if t["status"] not in CLOSED and (owner is None or t["owner"] == owner)
             for d in t.deps if d in by_id and by_id[d]["status"] == "cancelled"]
 
 
@@ -225,26 +255,37 @@ def cmd_next(root: Path, a: argparse.Namespace) -> int:
     t = pick_next(root, a.owner)
     if t is None:
         print(f"No task ready for {a.owner}.")
-        for line in stalled(root):
-            print(f"warning: {line}")
-        return 0
-    action = "verify" if t["status"] == "review" and t["verify"] == a.owner else "work on"
-    print(f"{a.owner} should {action} {t['id']} ({t['status']}, {t['priority']}): {t['title']}")
-    print(t.path.relative_to(root).as_posix())
+    else:
+        action = "verify" if t["status"] == "review" and t["verify"] == a.owner else "work on"
+        print(f"{a.owner} should {action} {t['id']} ({t['status']}, {t['priority']}): {t['title']}")
+        print(t.path.relative_to(root).as_posix())
+    for line in stalled(root, a.owner):
+        print(f"warning: {line}")
     return 0
 
 
 def cmd_set(root: Path, a: argparse.Namespace) -> int:
     t = find(root, a.id)
-    if a.status:
-        if a.status not in STATUSES:
-            raise SystemExit(f"error: --status must be one of {', '.join(STATUSES)}")
-        if a.status == "review" and not t["verify"]:
-            raise SystemExit(f"error: {a.id} has no verifier; set status done, or --verify NAME first")
-        if a.status == "done" and t["verify"] and t["status"] != "review" and not a.force:
-            raise SystemExit(f"error: {a.id} must be verified by {t['verify']} first: set status review "
-                             "(or pass --force and give the reason in the Result section)")
-        t.meta["status"] = a.status
+    old_status, old_verify = t["status"], t["verify"]
+    if a.verify is not None:  # owner and verifier first, so status checks see the new values
+        if a.verify and a.verify not in OWNERS:
+            raise SystemExit(f"error: --verify must be one of {', '.join(OWNERS)}")
+        if old_verify and a.verify != old_verify:
+            if old_status == "review" and not a.verify:
+                raise SystemExit(f"error: {a.id} is in review; it can't lose its verifier")
+            if old_status in ("in-progress", "review") and not a.force:
+                raise SystemExit(f"error: {a.id} is {old_status}; changing its verifier needs --force")
+        t.meta["verify"] = a.verify
+    new_status = a.status or old_status
+    if new_status == "review" and not t["verify"]:
+        raise SystemExit(f"error: {a.id} would be in review without a verifier; pass --verify NAME")
+    if (new_status == "done" and old_status != "done" and (old_verify or t["verify"])
+            and old_status != "review" and not a.force):
+        raise SystemExit(f"error: {a.id} must be verified by {old_verify or t['verify']} first: set status "
+                         "review (or pass --force and give the reason in the Result section)")
+    if a.force and new_status != "done" and a.verify is None:
+        print("warning: --force only applies to done or to changing the verifier", file=sys.stderr)
+    t.meta["status"] = new_status
     if a.owner:
         t.meta["owner"] = a.owner
     if a.priority:
@@ -255,15 +296,13 @@ def cmd_set(root: Path, a: argparse.Namespace) -> int:
             t.meta[name] = clean(value, f"--{name}")
     if a.depends is not None:
         deps = [d.strip() for d in clean(a.depends, "--depends").split(",") if d.strip()]
-        known = {x["id"] for x in load_all(root)}
-        bad = [d for d in deps if d not in known or d == t["id"]]
+        by_id = {x["id"]: x for x in load_all(root)}
+        bad = [d for d in deps if d not in by_id or d == t["id"]]
         if bad:
             raise SystemExit(f"error: invalid dependencies: {', '.join(bad)}")
+        if reaches(by_id, t["id"], t["id"], override={t["id"]: deps}):
+            raise SystemExit(f"error: --depends {', '.join(deps)} would create a dependency cycle")
         t.meta["depends"] = ", ".join(deps)
-    if a.verify is not None:
-        if a.verify and a.verify not in OWNERS:
-            raise SystemExit(f"error: --verify must be one of {', '.join(OWNERS)}")
-        t.meta["verify"] = a.verify
     dump(t)
     print(row(t))
     return 0
@@ -295,13 +334,16 @@ def validate(root: Path) -> list[str]:
                 errors.append(f"{name}: unknown dependency {d}")
             elif d == t["id"]:
                 errors.append(f"{name}: depends on itself")
-    errors += [f"duplicate id {i}" for i in sorted({i for i in ids if ids.count(i) > 1})]
-    return errors + stalled(root)
+    by_id = {t["id"]: t for t in tasks if t["id"]}
+    errors += [f"{t.path.name}: part of a dependency cycle" for t in tasks
+               if t["id"] and t["id"] not in t.deps and reaches(by_id, t["id"], t["id"])]
+    errors += [f"duplicate id {i}" for i in sorted({i for i in ids if i and ids.count(i) > 1})]
+    return errors
 
 
 def cmd_check(root: Path, a: argparse.Namespace) -> int:
-    errors = validate(root)
-    print("\n".join(errors) if errors else f"OK: {len(load_all(root))} tasks")
+    errors, warnings = validate(root), stalled(root)
+    print("\n".join([*errors, *(f"warning: {w}" for w in warnings)]) or f"OK: {len(load_all(root))} tasks")
     return 1 if errors else 0
 
 
@@ -327,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
     ls.add_argument("--all", action="store_true", help="include done and cancelled")
     nx = sub.add_parser("next", help="the task an agent should work on now")
     nx.add_argument("owner", choices=OWNERS)
-    st = sub.add_parser("set", help="change status, owner or verifier")
+    st = sub.add_parser("set", help="change status, owner, verifier, priority, links or dependencies")
     st.add_argument("id")
     st.add_argument("--status", choices=STATUSES)
     st.add_argument("--owner", choices=OWNERS)

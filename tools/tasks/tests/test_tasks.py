@@ -10,6 +10,7 @@ import io
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -112,7 +113,12 @@ class TaskBoardTests(unittest.TestCase):
         self.run_cmd("set", "T-0001", "--status", "cancelled")
         code, out = self.run_cmd("next", "senior-developer")
         self.assertIn("depends on cancelled T-0001", out)
-        self.assertTrue(any("cancelled T-0001" in e for e in tasks.validate(self.root)))
+        self.assertEqual(tasks.validate(self.root), [])  # a warning, not an error
+        self.assertTrue(any("cancelled T-0001" in w for w in tasks.stalled(self.root)))
+        code, out = self.run_cmd("check")
+        self.assertEqual(code, 0)
+        self.assertIn("warning:", out)
+        self.assertNotIn("cancelled", self.run_cmd("next", "senior-tester")[1])  # only the asker's tasks
         self.run_cmd("set", "T-0002", "--depends", "")
         self.assertIn("should work on T-0002", self.run_cmd("next", "senior-developer")[1])
 
@@ -159,6 +165,86 @@ class TaskBoardTests(unittest.TestCase):
         path.write_text(path.read_text(encoding="utf-8").replace("depends: ", "depends: T-0001"),
                         encoding="utf-8")
         self.assertTrue(any("depends on itself" in e for e in tasks.validate(self.root)))
+
+    def test_dependency_cycles_are_refused_and_detected(self):
+        self.new("A")
+        self.new("B", "senior-developer", "--depends", "T-0001")
+        self.new("C", "senior-developer", "--depends", "T-0002")
+        with self.assertRaises(SystemExit):
+            self.run_cmd("set", "T-0001", "--depends", "T-0003")  # A -> C -> B -> A
+        self.assertEqual(tasks.find(self.root, "T-0001")["depends"], "")
+        path = tasks.find(self.root, "T-0001").path  # a hand edit can still create one
+        path.write_text(path.read_text(encoding="utf-8").replace("depends: ", "depends: T-0003"),
+                        encoding="utf-8")
+        cycle = [e for e in tasks.validate(self.root) if "dependency cycle" in e]
+        self.assertEqual(len(cycle), 3, cycle)
+
+    def test_unicode_line_breaks_are_rejected(self):
+        for title in ("x id: T-0009", "x\x85id: T-0009", "x y"):
+            with self.subTest(title=repr(title)), self.assertRaises(SystemExit):
+                self.new(title)
+
+    def test_verifier_changes_and_status_in_one_call(self):
+        self.new("Ship it")
+        self.run_cmd("set", "T-0001", "--verify", "senior-tester", "--status", "review")
+        self.assertEqual(tasks.find(self.root, "T-0001")["status"], "review")
+        with self.assertRaises(SystemExit):  # would orphan the review
+            self.run_cmd("set", "T-0001", "--verify", "")
+        self.new("Sneaky", "senior-developer", "--verify", "senior-tester")
+        self.run_cmd("set", "T-0002", "--status", "in-progress")
+        with self.assertRaises(SystemExit):  # clearing the verifier doesn't skip the review
+            self.run_cmd("set", "T-0002", "--verify", "", "--status", "done")
+        with self.assertRaises(SystemExit):  # started work: changing the verifier needs --force
+            self.run_cmd("set", "T-0002", "--verify", "")
+        self.run_cmd("set", "T-0002", "--verify", "", "--force")
+        self.assertEqual(tasks.find(self.root, "T-0002")["verify"], "")
+        self.new("Not started", "senior-developer", "--verify", "senior-tester")
+        self.run_cmd("set", "T-0003", "--verify", "human")  # open: no --force needed
+        self.assertEqual(tasks.find(self.root, "T-0003")["verify"], "human")
+
+    def test_unknown_header_keys_are_kept(self):
+        path = self.root / self.new("Custom header")
+        path.write_text(path.read_text(encoding="utf-8").replace("depends: \n", "depends: \nestimate: 2d\n"),
+                        encoding="utf-8")
+        self.run_cmd("set", "T-0001", "--priority", "P1")
+        self.assertIn("estimate: 2d", path.read_text(encoding="utf-8"))
+        self.assertEqual(list(path.parent.glob(".*.tmp")), [])
+
+    def test_new_retries_on_an_id_clash(self):
+        self.new("First")
+        real_open = open
+        state = {"raised": False}
+
+        def racing_open(file, mode="r", *args, **kwargs):
+            if mode == "xb" and not state["raised"]:  # another session claims T-0002 first
+                state["raised"] = True
+                (self.root / "docs/tasks/T-0002-someone-else.md").write_bytes(
+                    tasks.render(tasks.Task(Path(file), {"id": "T-0002", "title": "x", "owner": "human",
+                                                          "status": "open", "priority": "P2", "from": "human"})))
+                raise FileExistsError(file)
+            return real_open(file, mode, *args, **kwargs)
+
+        with mock.patch("builtins.open", racing_open):
+            path = self.new("Second")
+        self.assertEqual(path, "docs/tasks/T-0003-second.md")
+        self.assertEqual(tasks.validate(self.root), [])
+
+    def test_new_drops_its_file_when_a_same_number_file_appears(self):
+        self.new("First")
+        real_numbers_calls = {"n": 0}
+        real_open = open
+
+        def open_then_race(file, mode="r", *args, **kwargs):
+            fh = real_open(file, mode, *args, **kwargs)
+            if mode == "xb" and real_numbers_calls["n"] == 0:
+                real_numbers_calls["n"] += 1
+                (self.root / "docs/tasks/T-0002-other-title.md").write_bytes(b"---\nid: T-0002\n---\n")
+            return fh
+
+        with mock.patch("builtins.open", open_then_race):
+            path = self.new("Second")
+        self.assertEqual(path, "docs/tasks/T-0003-second.md")
+        self.assertFalse((self.root / "docs/tasks/T-0002-second.md").exists())
 
     def test_repository_board_is_valid(self):
         """The real docs/tasks/ must always pass validation."""

@@ -36,7 +36,7 @@ To dispatch, say for example: "use the senior-developer agent to run its next ta
 
 ## Status
 
-`open` → `in-progress` → `review` (when a verifier is set) → `done`. A task with a verifier can't skip `review` unless `--force` is given. Tasks that depend on a cancelled task stay blocked; `check` and `next` report them so they get re-planned. Also `blocked` (waiting on something outside the board), `needs-human` (a decision only you can make) and `cancelled`.
+`open` → `in-progress` → `review` (when a verifier is set) → `done`. A task with a verifier can't skip `review` unless `--force` is given. Tasks that depend on a cancelled task stay `open` but never become ready; `check` and `next` warn about them so they get re-planned. Dependency cycles are refused by `set` and reported as errors by `check`. Also `blocked` (waiting on something outside the board), `needs-human` (a decision only you can make) and `cancelled`.
 
 `next` returns, in order: the agent's in-progress task, a task waiting for its verification, then its highest-priority open task whose dependencies are done.
 
