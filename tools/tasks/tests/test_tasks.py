@@ -125,13 +125,27 @@ class TaskBoardTests(unittest.TestCase):
         self.new("Built", "senior-developer")  # verified by senior-tester
         self.run_cmd("set", "T-0001", "--status", "review")
         for args in ([], ["--as", "code-reviewer"]):  # e.g. the team-leader, or the wrong verifier
-            for status in ("open", "in-progress", "blocked"):
+            for status in ("open", "in-progress", "cancelled"):
                 with self.subTest(args=args, status=status), self.assertRaises(SystemExit):
                     self.run_cmd("set", "T-0001", "--status", status, *args)
-        self.assertEqual(tasks.find(self.root, "T-0001")["status"], "review")
+        with self.assertRaises(SystemExit):  # swapping the verifier in the same call doesn't help
+            self.run_cmd("set", "T-0001", "--verify", "code-reviewer", "--force", "--status", "open",
+                         "--as", "code-reviewer")
+        with self.assertRaises(SystemExit):
+            self.run_cmd("set", "T-0001", "--verify", "code-reviewer", "--force", "--status", "done",
+                         "--as", "code-reviewer")
+        t = tasks.find(self.root, "T-0001")
+        self.assertEqual((t["status"], t["verify"]), ("review", "senior-tester"))
         self.run_cmd("set", "T-0001", "--priority", "P1")  # other fields stay editable
         self.run_cmd("set", "T-0001", "--status", "open", "--as", "senior-tester")
         self.assertEqual(tasks.find(self.root, "T-0001")["status"], "open")
+
+    def test_anyone_can_escalate_a_task_in_review(self):
+        self.new("Waiting on a decision", "senior-developer")
+        for status in ("needs-human", "blocked"):  # e.g. the team-leader, without --as
+            self.run_cmd("set", "T-0001", "--status", "review")
+            self.run_cmd("set", "T-0001", "--status", status)
+            self.assertEqual(tasks.find(self.root, "T-0001")["status"], status)
 
     def test_review_outcome_closes_or_sends_back_code_reviewer_tasks(self):
         self.new("Infra change", "infra-architect")   # verified by code-reviewer

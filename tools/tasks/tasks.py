@@ -363,17 +363,20 @@ def cmd_set(root: Path, a: argparse.Namespace) -> int:
     if t["verify"] == t["owner"] and t["owner"] != "human":
         raise SystemExit(f"error: {t['owner']} can't verify its own task")
     new_status = a.status or old_status
+    checker = old_verify or t["verify"]  # the verifier before this call: swapping it in the same call doesn't help
     if new_status == "done" and old_status != "done":
-        if a.who not in (t["verify"], "human"):
-            raise SystemExit(f"error: only the verifier ({t['verify']}) or a human can close {a.id}: "
-                             f"pass --as {t['verify']} (owners set status review instead)")
+        if a.who not in (checker, "human"):
+            raise SystemExit(f"error: only the verifier ({checker}) or a human can close {a.id}: "
+                             f"pass --as {checker} (owners set status review instead)")
         if old_status != "review" and not (a.who == "human" and a.force):
             raise SystemExit(f"error: {a.id} must be in review before done "
                              "(a human can skip that with --as human --force)")
-    if old_status == "review" and new_status not in ("review", "done") and a.who not in (t["verify"], "human"):
-        raise SystemExit(f"error: {a.id} is in review: only its verifier ({t['verify']}) or a human can send it "
-                         f"back (pass --as {t['verify']})")
-    leaving_review = old_status == "review" and new_status != "review"
+    # Sending work back from review is the verifier's call; anyone may escalate it (blocked, needs-human).
+    sends_back = old_status == "review" and new_status in ("open", "in-progress", "cancelled")
+    if sends_back and a.who not in (checker, "human"):
+        raise SystemExit(f"error: {a.id} is in review: only its verifier ({checker}) or a human can send it "
+                         f"back (pass --as {checker}); to escalate, set blocked or needs-human")
+    leaving_review = sends_back or (old_status == "review" and new_status == "done")
     if a.who and not leaving_review and (new_status != "done" or old_status == "done"):
         print("warning: --as only matters when closing a task or sending it back from review", file=sys.stderr)
     if a.force and a.verify is None and new_status != "done":

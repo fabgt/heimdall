@@ -8,6 +8,8 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import io
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -109,6 +111,15 @@ class BoardTests(unittest.TestCase):
         with self.dates({"T-0001": 10}):  # six days later: new date stamp and stale age, no task change
             self.assertEqual(self.cmd(board, "--check", "--today", later)[0], 0)
 
+    def test_check_ignores_a_task_turning_stale(self):
+        self.new("Fresh work", "infra-architect")
+        self.cmd(tasks, "set", "T-0001", "--status", "in-progress")
+        md = self.build({"T-0001": 1})  # not stale yet: "Needs attention" says Nothing.
+        self.assertIn("## Needs attention\n\nNothing.", md)
+        later = (TODAY + dt.timedelta(days=3)).isoformat()
+        with self.dates({"T-0001": 4}):  # now stale, nothing else changed
+            self.assertEqual(self.cmd(board, "--check", "--today", later)[0], 0)
+
     def test_every_header_value_is_escaped_in_the_table(self):
         self.new("Pipes", "senior-developer", "--milestone", "M1 | M2")
         md = self.build()
@@ -116,8 +127,11 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(row.count(" | "), len(board.COLUMNS) - 1, row)
         self.assertIn("M1 \\| M2", row)
 
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
     def test_git_dates_reads_the_whole_folder_in_one_go(self):
-        run = lambda *a: subprocess.run(["git", *a], cwd=self.root, check=True, capture_output=True)  # noqa: E731
+        env = {**os.environ, "GIT_COMMITTER_DATE": "2026-11-01T10:00:00", "GIT_AUTHOR_DATE": "2026-11-01T10:00:00"}
+        run = lambda *a: subprocess.run(["git", *a], cwd=self.root, check=True, capture_output=True,  # noqa: E731
+                                        env=env)
         run("init", "-q")
         run("config", "user.email", "t@example.com")
         run("config", "user.name", "T")
@@ -125,14 +139,14 @@ class BoardTests(unittest.TestCase):
         self.new("Committed")
         self.new("Changed later")
         run("add", "-A")
-        run("commit", "-q", "-m", "tasks", "--date", "2026-11-01T10:00:00")
+        run("commit", "-q", "-m", "tasks")
         self.cmd(tasks, "set", "T-0002", "--priority", "P1")  # uncommitted change
         with mock.patch.object(board.subprocess, "run", wraps=subprocess.run) as spy:
             dates = board.git_dates(self.root, TODAY)
         self.assertEqual(spy.call_count, 2)
         by_id = {k.split("/")[-1][:6]: v for k, v in dates.items()}
         self.assertEqual(by_id["T-0002"], TODAY)
-        self.assertLessEqual(by_id["T-0001"], dt.date.today())  # committer date of the commit
+        self.assertEqual(by_id["T-0001"], dt.date(2026, 11, 1))  # the commit's committer date
 
     def test_check_reports_an_outdated_board(self):
         self.new("One")
