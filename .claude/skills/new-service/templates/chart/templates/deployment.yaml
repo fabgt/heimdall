@@ -3,23 +3,30 @@
 {{- if lt $minReplicas 2 -}}
 {{- fail "UPD-02: at least 2 replicas are required (replicaCount / autoscaling.minReplicas)" -}}
 {{- end -}}
-{{- if ge (add .Values.preStopSleepSeconds .Values.gracefulShutdownSeconds | int) (.Values.terminationGracePeriodSeconds | int) -}}
-{{- fail "UPD-04: preStopSleepSeconds + gracefulShutdownSeconds must be < terminationGracePeriodSeconds" -}}
+{{- $shutdown := add .Values.preStopSleepSeconds .Values.gracefulShutdownSeconds .Values.shutdownMarginSeconds | int -}}
+{{- if gt $shutdown (.Values.terminationGracePeriodSeconds | int) -}}
+{{- fail "UPD-04: preStopSleepSeconds + gracefulShutdownSeconds + shutdownMarginSeconds must be <= terminationGracePeriodSeconds" -}}
 {{- end -}}
-{{- $fullname := include "__SERVICE_NAME__.fullname" . -}}
+{{- if lt (.Values.shutdownMarginSeconds | int) 1 -}}
+{{- fail "UPD-04: shutdownMarginSeconds must be >= 1 (time for the app's own shutdown work)" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ $fullname }}
+  name: {{ include "__SERVICE_NAME__.fullname" . }}
   labels:
     {{- include "__SERVICE_NAME__.labels" . | nindent 4 }}
 spec:
+  {{- /*
+    With autoscaling, `replicas` is never rendered: the HPA owns it. This is GitOps-safe
+    (Argo CD renders with `helm template`, where `lookup` can't see the cluster), and upgrades
+    never reset the count. A brand-new Deployment starts with 1 pod for a few seconds until
+    the HPA scales to minReplicas; it has no traffic yet, so UPD-02 is unaffected.
+    Don't switch autoscaling on for an existing Deployment without the HPA migration steps
+    (see the skill's SKILL.md).
+  */}}
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
-  {{- else if not (lookup "apps/v1" "Deployment" .Release.Namespace $fullname) }}
-  # First install with autoscaling: start at minReplicas instead of the API default of 1.
-  # Later upgrades omit replicas so they don't fight the HPA.
-  replicas: {{ .Values.autoscaling.minReplicas }}
   {{- end }}
   revisionHistoryLimit: 5
   strategy:

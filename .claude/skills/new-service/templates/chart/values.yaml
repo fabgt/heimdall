@@ -7,7 +7,7 @@ image:
 # Used only when autoscaling is disabled. Never below 2 (UPD-02).
 replicaCount: 2
 
-autoscaling:         # PLT-05
+autoscaling:         # PLT-05. When enabled, the HPA owns the replica count (not rendered).
   enabled: true
   minReplicas: 2     # never below 2 (UPD-02)
   maxReplicas: 5
@@ -19,11 +19,14 @@ podDisruptionBudget: # UPD-02
 service:
   port: 8080
 
-# Shutdown timing (UPD-04): preStopSleepSeconds + gracefulShutdownSeconds must stay
-# below terminationGracePeriodSeconds. The chart refuses to render otherwise.
+# Shutdown timing (UPD-04). After SIGTERM: preStop sleep, then uvicorn drains in-flight
+# requests (gracefulShutdownSeconds), then the app's own shutdown work runs (draining
+# consumers, flushing), which needs shutdownMarginSeconds. The chart refuses to render
+# unless preStop + graceful + margin <= terminationGracePeriodSeconds.
 terminationGracePeriodSeconds: 30
 preStopSleepSeconds: 5
 gracefulShutdownSeconds: 20   # time uvicorn gives in-flight requests after SIGTERM
+shutdownMarginSeconds: 5      # reserved for the app's lifespan shutdown, before SIGKILL
 
 resources:
   requests:

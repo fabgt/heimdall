@@ -52,6 +52,7 @@ TODO: update once the first services exist.
 - Services talk only through versioned APIs or the message bus. Never read another service's database (`PLT-02`).
 - API and event changes must stay backward compatible with the previous release. Consumers ignore unknown fields (`UPD-05`).
 - Database migrations use expand → migrate → contract (`UPD-06`).
+- Deployment is GitOps with **Argo CD**, which renders charts with `helm template`. Charts must not depend on the live cluster (no `lookup`). With an HPA, never render `replicas`.
 - Every deployable service needs readiness/liveness probes, graceful `SIGTERM` handling, ≥ 2 replicas and a PodDisruptionBudget (`UPD-02`–`UPD-04`).
 - Never commit secrets, credentials, or real customer data (images, tracks, floor plans).
 - Significant technology or design choices get an ADR in `docs/adr/`.

@@ -74,6 +74,7 @@ Before scaffolding, state these and wait for approval:
 6. **Schemas.** If the service exposes an API or publishes/consumes events, add or reference the schemas in `schemas/<name>/` (`PLT-02`, `UPD-05`). Ask before changing a schema owned by another service.
 7. **Wire into the repository.**
    - If an umbrella chart exists (`deploy/helm/heimdall/`), add the new chart as a dependency. If not, mention it in the report.
+   - Deployment is GitOps with **Argo CD**, which renders charts with `helm template`. Never use `lookup` or other cluster-dependent template logic.
    - If CI exists, add the service to its build/test matrix. If not, mention it in the report.
    - Update the layout and commands in `AGENTS.md` if they changed. Add the service to README.md §3.1 if it is new.
 8. **Validate** (see below) and report.
@@ -85,10 +86,11 @@ The work is done only when all of these pass. Run every command that the local t
 - [ ] `pytest` passes in `services/<name>`.
 - [ ] If you changed `scaffold.py` or the templates: `python -m unittest discover -s .claude/skills/new-service/tests` passes.
 - [ ] `helm lint deploy/helm/<name>` passes.
-- [ ] `helm template t deploy/helm/<name> | kubectl apply --dry-run=client -f -` passes.
+- [ ] `helm template t deploy/helm/<name>` renders (this is what Argo CD does: no `lookup`, no cluster access) and the output passes an offline schema check such as `kubeconform`.
 - [ ] `docker build -t heimdall/<name>:dev services/<name>` succeeds, and the container answers `GET /readyz` with 200.
 - [ ] Rendered manifests still contain: `maxUnavailable: 0`, `minReplicas`/`replicas` ≥ 2, readiness + liveness + startup probes, `preStop`, a PodDisruptionBudget, `runAsNonRoot: true`.
-- [ ] `preStopSleepSeconds` + `gracefulShutdownSeconds` < `terminationGracePeriodSeconds`, and replicas ≥ 2. The chart `fail`s at render time otherwise, so `helm lint` catches it.
+- [ ] `preStopSleepSeconds` + `gracefulShutdownSeconds` + `shutdownMarginSeconds` ≤ `terminationGracePeriodSeconds`, and replicas ≥ 2. The chart `fail`s at render time otherwise, so `helm lint` catches it.
+- [ ] With `autoscaling.enabled`, the rendered Deployment has **no** `replicas` field (the HPA owns it).
 - [ ] No secrets or real customer data in the new files.
 - [ ] (When a local cluster exists) a rolling update of the service completes with no failed requests.
 
@@ -103,6 +105,15 @@ The work is done only when all of these pass. Run every command that the local t
 | Pods never ready | `/readyz` 503 because a dependency is unreachable | Check config and Secrets. Don't fake readiness. |
 | Errors (502/connection reset) during rollout | Shutdown order wrong | Check the `preStop` sleep and graceful timeout, and that the container runs `python -m <package>` as PID 1 (exec-form `CMD`). |
 | `helm lint` template name collision in umbrella chart | Helper not prefixed with the chart name | Keep the `<name>.` prefix in `_helpers.tpl`. |
+
+### Switching an existing Deployment to autoscaling
+
+A Deployment created with `autoscaling.enabled: false` has `replicas` set and owned by Argo CD. Simply enabling autoscaling drops the field, and the count falls back to 1 on the next sync. Do it in two syncs:
+
+1. Deploy the HPA first, and add `ignoreDifferences` for `/spec/replicas` on the Deployment in the Argo CD Application.
+2. Then set `autoscaling.enabled: true`, so `replicas` is no longer rendered.
+
+Ask before doing this on a service that has traffic.
 
 ## Stop and ask a human when
 

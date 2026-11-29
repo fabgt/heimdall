@@ -57,12 +57,12 @@ DIFF_EXCLUDES = [
 # Rule-based triage: a small change is merged without a model call only when EVERY file
 # is on this allowlist of plain documentation: .md/.rst under docs/, plus service READMEs
 # (services/<name>/README.md). Everything else goes to the model, notably *.txt (e.g.
-# requirements.txt), agent instructions at any depth, .github/, and the root README.md
-# (the specification).
+# requirements.txt), agent instructions at any depth, .github/, docs/adr/ (design decisions)
+# and the root README.md (the specification).
 TRIVIAL_DOC_SUFFIXES = {".md", ".rst"}
 TRIVIAL_DOC_DIRS = ("docs/",)
 AGENT_INSTRUCTION_NAMES = {"AGENTS.md", "CLAUDE.md"}
-NEVER_TRIVIAL_PREFIXES = (".github/", ".claude/", ".githooks/")
+NEVER_TRIVIAL_PREFIXES = (".github/", ".claude/", ".githooks/", "docs/adr/")  # ADRs record design decisions
 TRIVIAL_MAX_LINES = 40
 
 _STR_LIST = {"type": "array", "items": {"type": "string"}}
@@ -382,12 +382,20 @@ def run_review(event: str, base: str, head: str, mode: str) -> dict | None:
             return None
         counts = {s: sum(1 for f in result["findings"] if f["severity"] == s) for s in SEVERITIES}
         verdict = "blocking" if counts["critical"] else "changes-requested" if counts["major"] else "ok"
-        write_atomic(report, render_deep(ctx, result, meta, counts, verdict))
         summary = {"kind": "REVIEW", "verdict": verdict, **counts, "questions": len(result["questions"]),
                    "cost": meta["cost"], "report": rel(report)}
-        write_atomic(deep_cache_path(base_full, head_full), json.dumps(summary))
+        try:  # the verdict (which may block the push) must survive any problem writing files
+            write_atomic(report, render_deep(ctx, result, meta, counts, verdict))
+            write_atomic(deep_cache_path(base_full, head_full), json.dumps(summary))
+        except OSError as exc:
+            log(f"review: could not write the report ({exc}); verdict: {verdict}")
+            print(format_summary(summary))
+            return summary
 
-    write_atomic(rdir / "latest.html", report.read_text(encoding="utf-8"))
+    try:  # convenience copy only (may be locked by a viewer on Windows): never lose the verdict over it
+        write_atomic(rdir / "latest.html", report.read_text(encoding="utf-8"))
+    except OSError as exc:
+        log(f"review: could not update .reviews/latest.html ({exc}); open {rel(report)} instead")
     print(format_summary(summary))
     log(f"review: report at {rel(report)} (also .reviews/latest.html)")
     return summary
@@ -434,7 +442,7 @@ def normalize_deep(r: dict) -> dict:
             questions.append(_text(f.get("title")) or _text(f.get("problem")))
             continue
         findings.append({
-            "severity": severity if severity in SEVERITIES else "minor",
+            "severity": severity if severity in SEVERITIES else "major",  # unknown: treat as a real issue
             "line": _int(f.get("line")),
             **{k: _text(f.get(k)) for k in ("category", "file", "title", "code", "problem", "suggestion", "requirement")},
         })
@@ -450,8 +458,12 @@ def normalize_deep(r: dict) -> dict:
 def write_atomic(path: Path, text: str) -> None:
     """Write via a temp file + os.replace, so readers never see a half-written file."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def call_agent(mode, event, base, head, commits, files, log_path):
@@ -527,7 +539,11 @@ def hook_pre_push(remote: str) -> int:
             log(f"review: all {len(shas)} commit(s) were triaged as trivial; deep review skipped "
                 "(FORCE_REVIEW=1 to run it).")
             continue
-        summary = run_review("pre-push", base, local_sha, "deep")
+        try:
+            summary = run_review("pre-push", base, local_sha, "deep")
+        except Exception as exc:  # noqa: BLE001 - reviewer failure never blocks, but keeps earlier blocks
+            log(f"review: error reviewing {local_ref} ({type(exc).__name__}): {exc}")
+            continue
         if summary and os.environ.get("REVIEW_BLOCK", "1") != "0" and summary["verdict"] == "blocking":
             log(f"review: push blocked: critical findings in {local_ref.removeprefix('refs/heads/')}. "
                 "Fix them, or push anyway with REVIEW_BLOCK=0. See .reviews/latest.html")

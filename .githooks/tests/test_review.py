@@ -84,6 +84,7 @@ class TrivialDocRule(unittest.TestCase):
             "services/x/AGENTS.md": False, "docs/CLAUDE.md": False, ".github/copilot-instructions.md": False,
             ".claude/skills/x/SKILL.md": False, "agentic-factory/runbooks/r.md": False,
             "services/x/docs/README.md": False, "LICENSE": False, "docs/img.png": False,
+            "docs/adr/0001-use-nats.md": False,
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
@@ -116,7 +117,7 @@ class Normalize(unittest.TestCase):
         d = review.normalize_deep({"findings": [
             {"severity": "BLOCKER", "line": "abc"}, {"severity": "question", "title": "Intended?"},
             "junk", {"severity": "Major", "line": "12"}, {"severity": "nit", "line": -3}]})
-        self.assertEqual([f["severity"] for f in d["findings"]], ["minor", "major", "nit"])
+        self.assertEqual([f["severity"] for f in d["findings"]], ["major", "major", "nit"])  # unknown -> major
         self.assertEqual([f["line"] for f in d["findings"]], [0, 12, 0])
         self.assertEqual(d["questions"], ["Intended?"])
         for f in d["findings"]:
@@ -192,6 +193,13 @@ class RepoTests(unittest.TestCase):
         self.assertEqual(json.loads(target.read_text()), {"a": 1})
         self.assertEqual([p.name for p in self.repo.path.glob("x.json*")], ["x.json"])
 
+    def test_write_atomic_cleans_up_on_failure(self):
+        target = self.repo.path / "y.json"
+        with mock.patch.object(review.os, "replace", side_effect=PermissionError("locked")):
+            with self.assertRaises(PermissionError):
+                review.write_atomic(target, "{}")
+        self.assertEqual(list(self.repo.path.glob("y.json*")), [])
+
     def test_capped_diff_excludes_locks_and_puts_code_first(self):
         head = self.repo.commit({"docs/a.md": "doc\n", "poetry.lock": "lock\n", "z.py": "code\n"})
         diff, skipped = review.capped_diff(self.base, head, 10_000)
@@ -248,6 +256,39 @@ class RepoTests(unittest.TestCase):
     def test_pre_push_blocks_critical_by_default(self):
         head = self.repo.commit({"app.py": "print(5)\n"})
         self.assertEqual(self.pre_push(head, deep_result(finding("critical"))), (1, 1))
+
+    def test_blocking_verdict_survives_locked_latest_html(self):
+        head = self.repo.commit({"app.py": "print(8)\n"})
+        real = review.write_atomic
+
+        def flaky(path, text):
+            if path.name == "latest.html":
+                raise PermissionError("file is open in a viewer")
+            return real(path, text)
+        with mock.patch.object(review, "write_atomic", flaky):
+            self.assertEqual(self.pre_push(head, deep_result(finding("critical")))[0], 1)
+
+    def test_blocking_verdict_survives_report_write_failure(self):
+        head = self.repo.commit({"app.py": "print(9)\n"})
+        with mock.patch.object(review, "write_atomic", side_effect=OSError("disk full")):
+            self.assertEqual(self.pre_push(head, deep_result(finding("critical")))[0], 1)
+
+    def test_error_in_later_ref_keeps_earlier_block(self):
+        head = self.repo.commit({"app.py": "print(10)\n"})
+        real_run_review = review.run_review
+        calls = {"n": 0}
+
+        def run_review(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise ValueError("boom")
+            return real_run_review(*args, **kwargs)
+        patcher, _ = self.fake_agent(deep_result(finding("critical")))
+        two_refs = (f"refs/heads/main {head} refs/heads/main {self.base}\n"
+                    f"refs/heads/other {head} refs/heads/other {self.base}\n")
+        with patcher, mock.patch.object(review, "run_review", run_review),                 mock.patch.object(sys, "stdin", io.StringIO(two_refs)):
+            code, _ = quiet(review.hook_pre_push, "origin")
+        self.assertEqual(code, 1)
 
     def test_pre_push_block_can_be_disabled(self):
         head = self.repo.commit({"app.py": "print(6)\n"})

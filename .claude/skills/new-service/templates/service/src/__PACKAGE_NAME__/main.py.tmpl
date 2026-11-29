@@ -1,4 +1,8 @@
-"""__SERVICE_NAME__ entry point: `uvicorn __PACKAGE_NAME__.main:app`."""
+"""__SERVICE_NAME__ ASGI app.
+
+In the container it is started by `python -m __PACKAGE_NAME__` (see __main__.py).
+In development: `uvicorn __PACKAGE_NAME__.main:app --reload`.
+"""
 
 from __future__ import annotations
 

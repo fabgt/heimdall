@@ -60,13 +60,26 @@ class ScaffoldTests(unittest.TestCase):
             for placeholder in ("__SERVICE_NAME__", "__PACKAGE_NAME__", "__DESCRIPTION__"):
                 self.assertNotIn(placeholder, text, f"{placeholder} left in {p}")
         self.assertIn('description: "Demo service"', (chart / "Chart.yaml").read_text(encoding="utf-8"))
-        self.assertIn('"demo_svc"', (svc / "src/demo_svc/__main__.py").read_text(encoding="utf-8").replace(
-            "demo_svc.main", '"demo_svc"'))
+        self.assertIn('"demo_svc.main:app"', (svc / "src/demo_svc/__main__.py").read_text(encoding="utf-8"))
 
     def test_generated_python_compiles(self):
         self.scaffold()
         for p in (self.root / "services/demo-svc").rglob("*.py"):
             compile(p.read_text(encoding="utf-8"), str(p), "exec")
+
+    def test_chart_is_gitops_safe_and_shutdown_budget_fits(self):
+        """Static checks (no helm here): Argo CD renders with `helm template`, so no `lookup`."""
+        import re
+        self.scaffold()
+        chart = self.root / "deploy/helm/demo-svc"
+        deployment = (chart / "templates/deployment.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("lookup", re.sub(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", "", deployment, flags=re.S))
+        self.assertIn("shutdownMarginSeconds", deployment)
+        values = (chart / "values.yaml").read_text(encoding="utf-8")
+        num = lambda key: int(re.search(rf"^{key}: (\d+)", values, re.M).group(1))  # noqa: E731
+        self.assertLessEqual(num("preStopSleepSeconds") + num("gracefulShutdownSeconds") + num("shutdownMarginSeconds"),
+                             num("terminationGracePeriodSeconds"))
+        self.assertGreaterEqual(num("shutdownMarginSeconds"), 1)
 
     def test_refuses_to_overwrite(self):
         self.assertEqual(self.scaffold()[0], 0)

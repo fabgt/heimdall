@@ -2,7 +2,8 @@
 # Thin wrapper: find Python 3.9+ and run .githooks/review.py (which does all the work).
 #
 #   sh .githooks/review.sh manual <base|-> <head> [deep|triage]   review a range on demand
-#   sh .githooks/review.sh hook post-commit|pre-push [remote]     used by the git hooks
+#   sh .githooks/review.sh hook post-commit <sha>                 used by the post-commit hook
+#   sh .githooks/review.sh hook pre-push <remote>                 used by the pre-push hook (refs on stdin)
 #
 # If no suitable Python is found, prints a warning and exits 0 (never blocks git).
 
