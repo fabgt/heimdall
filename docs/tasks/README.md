@@ -3,7 +3,7 @@
 How agents hand work to each other. Agents can't call each other, so each task is a file here, and you (or the main session) dispatch them.
 
 - One file per task: `T-NNNN-short-title.md`, with a small header (owner, status, priority, verifier, milestone, requirement IDs, brief, dependencies) and sections for context, acceptance criteria, notes and result.
-- The script [tools/tasks/tasks.py](../../tools/tasks/tasks.py) creates, lists and updates tasks, so no model tokens go into bookkeeping. Don't hand-edit the header; edit the body freely.
+- The script [tools/tasks/tasks.py](../../tools/tasks/tasks.py) creates, lists and updates tasks, so no model tokens go into bookkeeping. Change the header with `tasks.py set` (status, owner, verifier, priority, milestone, requirements, brief, dependencies); edit the body freely. If you edit a header by hand, run `tasks.py check`.
 
 ## Who gives tasks to whom
 
@@ -36,7 +36,7 @@ To dispatch, say for example: "use the senior-developer agent to run its next ta
 
 ## Status
 
-`open` → `in-progress` → `review` (when a verifier is set) → `done`. Also `blocked` (waiting on something outside the board), `needs-human` (a decision only you can make) and `cancelled`.
+`open` → `in-progress` → `review` (when a verifier is set) → `done`. A task with a verifier can't skip `review` unless `--force` is given. Tasks that depend on a cancelled task stay blocked; `check` and `next` report them so they get re-planned. Also `blocked` (waiting on something outside the board), `needs-human` (a decision only you can make) and `cancelled`.
 
 `next` returns, in order: the agent's in-progress task, a task waiting for its verification, then its highest-priority open task whose dependencies are done.
 

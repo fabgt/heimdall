@@ -11,11 +11,13 @@ Usage:
       [--depends T-0001,T-0002] [--verify senior-tester] [--milestone M3] [--requirements TWN-RT-01]
   python tools/tasks/tasks.py list [--owner NAME] [--status STATUS] [--all]
   python tools/tasks/tasks.py next NAME        # the task NAME should work on now
-  python tools/tasks/tasks.py set T-0003 --status review [--owner NAME]
+  python tools/tasks/tasks.py set T-0003 --status review [--owner NAME] [--priority P1] [--depends ...]
   python tools/tasks/tasks.py check            # validate every task file (exit 1 on errors)
 
-Status flow: open -> in-progress -> review (if --verify is set) -> done.
-Also: blocked (waiting on something outside the board), needs-human, cancelled.
+Status flow: open -> in-progress -> review (if --verify is set) -> done. A task with a verifier
+can't go to done without review unless --force is given.
+Also: blocked (waiting on something outside the board), needs-human, cancelled. Dependants of a
+cancelled task stay blocked; `check` and `next` report them so someone re-plans them.
 Stdlib only.
 """
 
@@ -81,7 +83,7 @@ def slug(title: str) -> str:
 
 
 def parse(path: Path) -> Task:
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
     m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
     if not m:
         return Task(path, {}, text)
@@ -93,9 +95,13 @@ def parse(path: Path) -> Task:
     return Task(path, meta, m.group(2))
 
 
-def dump(task: Task) -> None:
+def render(task: Task) -> bytes:
     head = "\n".join(f"{k}: {task.meta.get(k, '')}" for k in FIELDS)
-    task.path.write_bytes(f"---\n{head}\n---\n{task.body}".encode("utf-8"))
+    return f"---\n{head}\n---\n{task.body}".encode("utf-8")
+
+
+def dump(task: Task) -> None:
+    task.path.write_bytes(render(task))
 
 
 def load_all(root: Path) -> list[Task]:
@@ -106,10 +112,19 @@ def load_all(root: Path) -> list[Task]:
 
 
 def find(root: Path, task_id: str) -> Task:
-    for t in load_all(root):
-        if t["id"] == task_id:
-            return t
-    raise SystemExit(f"error: no task {task_id}")
+    matches = [t for t in load_all(root) if t["id"] == task_id]
+    if len(matches) > 1:
+        raise SystemExit(f"error: {task_id} is ambiguous: " + ", ".join(t.path.name for t in matches))
+    if not matches:
+        raise SystemExit(f"error: no task {task_id}")
+    return matches[0]
+
+
+def clean(text: str, what: str) -> str:
+    """Header values are single lines: reject newlines and other control characters."""
+    if any(ord(c) < 32 for c in text):
+        raise SystemExit(f"error: {what} must be a single line without control characters")
+    return text.strip()
 
 
 # ---------------------------------------------------------------------------- commands
@@ -121,32 +136,45 @@ def cmd_new(root: Path, a: argparse.Namespace) -> int:
             raise SystemExit(f"error: --{name} must be one of {', '.join(allowed)}")
     if a.verify and a.verify not in OWNERS:
         raise SystemExit(f"error: --verify must be one of {', '.join(OWNERS)}")
-    if not a.title.strip():
+    title = clean(a.title, "--title")
+    if not title:
         raise SystemExit("error: --title is empty")
+    for name in ("milestone", "requirements", "brief", "depends"):
+        clean(getattr(a, name) or "", f"--{name}")
     existing = load_all(root)
     known = {t["id"] for t in existing}
     deps = [d.strip() for d in (a.depends or "").split(",") if d.strip()]
     missing = [d for d in deps if d not in known]
     if missing:
         raise SystemExit(f"error: unknown dependencies: {', '.join(missing)}")
-    number = max((int(TASK_FILE.match(t.path.name).group(1)) for t in existing), default=0) + 1
-    task_id = f"T-{number:04d}"
     d = tasks_dir(root)
     d.mkdir(parents=True, exist_ok=True)
-    task = Task(d / f"{task_id}-{slug(a.title)}.md", {
-        "id": task_id, "title": a.title.strip(), "owner": a.owner, "status": "open",
-        "priority": a.priority, "from": a.source, "verify": a.verify or "",
-        "milestone": a.milestone or "", "requirements": a.requirements or "",
-        "brief": a.brief or "", "depends": ", ".join(deps)}, BODY)
-    dump(task)
-    print(task.path.relative_to(root).as_posix())
-    return 0
+    meta = {"title": title, "owner": a.owner, "status": "open", "priority": a.priority, "from": a.source,
+            "verify": a.verify or "", "milestone": (a.milestone or "").strip(),
+            "requirements": (a.requirements or "").strip(), "brief": (a.brief or "").strip(),
+            "depends": ", ".join(deps)}
+    for _ in range(100):  # parallel `new` calls: claim the number atomically, retry on a clash
+        number = max((int(m.group(1)) for p in d.iterdir() if (m := TASK_FILE.match(p.name))), default=0) + 1
+        task_id = f"T-{number:04d}"
+        task = Task(d / f"{task_id}-{slug(title)}.md", {"id": task_id, **meta}, BODY)
+        try:
+            with open(task.path, "xb") as fh:
+                fh.write(render(task))
+        except FileExistsError:
+            continue
+        if len(list(d.glob(f"{task_id}-*.md"))) > 1:  # another title took the same number
+            task.path.unlink()
+            continue
+        print(task.path.relative_to(root).as_posix())
+        return 0
+    raise SystemExit("error: could not allocate a task number")
 
 
 def row(t: Task) -> str:
     extra = f" (verify: {t['verify']})" if t["verify"] else ""
     deps = f" after {t['depends']}" if t["depends"] else ""
-    return (f"| {t['id']} | {t['priority']} | {t['status']} | {t['owner']}{extra} | {t['title']}{deps} "
+    title = t["title"].replace("|", "\\|")
+    return (f"| {t['id']} | {t['priority']} | {t['status']} | {t['owner']}{extra} | {title}{deps} "
             f"| {t.path.name} |")
 
 
@@ -184,10 +212,21 @@ def pick_next(root: Path, owner: str) -> Task | None:
     return None
 
 
+def stalled(root: Path) -> list[str]:
+    """Open tasks that can never become ready because a dependency was cancelled."""
+    tasks = load_all(root)
+    by_id = {t["id"]: t for t in tasks}
+    return [f"{t.path.name}: depends on cancelled {d}; re-plan it (change depends or cancel it)"
+            for t in tasks if t["status"] not in CLOSED
+            for d in t.deps if d in by_id and by_id[d]["status"] == "cancelled"]
+
+
 def cmd_next(root: Path, a: argparse.Namespace) -> int:
     t = pick_next(root, a.owner)
     if t is None:
         print(f"No task ready for {a.owner}.")
+        for line in stalled(root):
+            print(f"warning: {line}")
         return 0
     action = "verify" if t["status"] == "review" and t["verify"] == a.owner else "work on"
     print(f"{a.owner} should {action} {t['id']} ({t['status']}, {t['priority']}): {t['title']}")
@@ -202,11 +241,25 @@ def cmd_set(root: Path, a: argparse.Namespace) -> int:
             raise SystemExit(f"error: --status must be one of {', '.join(STATUSES)}")
         if a.status == "review" and not t["verify"]:
             raise SystemExit(f"error: {a.id} has no verifier; set status done, or --verify NAME first")
+        if a.status == "done" and t["verify"] and t["status"] != "review" and not a.force:
+            raise SystemExit(f"error: {a.id} must be verified by {t['verify']} first: set status review "
+                             "(or pass --force and give the reason in the Result section)")
         t.meta["status"] = a.status
     if a.owner:
-        if a.owner not in OWNERS:
-            raise SystemExit(f"error: --owner must be one of {', '.join(OWNERS)}")
         t.meta["owner"] = a.owner
+    if a.priority:
+        t.meta["priority"] = a.priority
+    for name in ("milestone", "requirements", "brief"):
+        value = getattr(a, name)
+        if value is not None:
+            t.meta[name] = clean(value, f"--{name}")
+    if a.depends is not None:
+        deps = [d.strip() for d in clean(a.depends, "--depends").split(",") if d.strip()]
+        known = {x["id"] for x in load_all(root)}
+        bad = [d for d in deps if d not in known or d == t["id"]]
+        if bad:
+            raise SystemExit(f"error: invalid dependencies: {', '.join(bad)}")
+        t.meta["depends"] = ", ".join(deps)
     if a.verify is not None:
         if a.verify and a.verify not in OWNERS:
             raise SystemExit(f"error: --verify must be one of {', '.join(OWNERS)}")
@@ -243,7 +296,7 @@ def validate(root: Path) -> list[str]:
             elif d == t["id"]:
                 errors.append(f"{name}: depends on itself")
     errors += [f"duplicate id {i}" for i in sorted({i for i in ids if ids.count(i) > 1})]
-    return errors
+    return errors + stalled(root)
 
 
 def cmd_check(root: Path, a: argparse.Namespace) -> int:
@@ -269,16 +322,22 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--brief", help="path of the design brief or ADR")
     n.add_argument("--depends", help="comma-separated task IDs that must be done first")
     ls = sub.add_parser("list", help="list tasks (open ones by default)")
-    ls.add_argument("--owner")
-    ls.add_argument("--status")
+    ls.add_argument("--owner", choices=OWNERS)
+    ls.add_argument("--status", choices=STATUSES)
     ls.add_argument("--all", action="store_true", help="include done and cancelled")
     nx = sub.add_parser("next", help="the task an agent should work on now")
     nx.add_argument("owner", choices=OWNERS)
     st = sub.add_parser("set", help="change status, owner or verifier")
     st.add_argument("id")
-    st.add_argument("--status")
-    st.add_argument("--owner")
-    st.add_argument("--verify")
+    st.add_argument("--status", choices=STATUSES)
+    st.add_argument("--owner", choices=OWNERS)
+    st.add_argument("--verify", help="verifier, or an empty string to remove it")
+    st.add_argument("--priority", choices=PRIORITIES)
+    st.add_argument("--milestone")
+    st.add_argument("--requirements")
+    st.add_argument("--brief")
+    st.add_argument("--depends", help="replaces the dependency list (comma-separated IDs)")
+    st.add_argument("--force", action="store_true", help="allow done without the verifier's review")
     sub.add_parser("check", help="validate all task files")
     a = ap.parse_args(argv)
     root = a.root.resolve()
