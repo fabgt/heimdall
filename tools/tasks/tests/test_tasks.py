@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -238,15 +239,42 @@ class TaskBoardTests(unittest.TestCase):
         self.assertEqual(bad.read_bytes(), before)
 
     def test_agents_cannot_close_tasks_as_human(self):
-        """`.claude/settings.json` denies `--as human` to agents, for every python launcher and shell."""
-        deny = set(json.loads((REPO / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["deny"])
-        for tool in ("Bash", "PowerShell"):
-            for py in ("python", "python3", "py"):
-                for flag in ("--as human", "--as=human"):
-                    with self.subTest(tool=tool, py=py, flag=flag):
-                        self.assertIn(f"{tool}({py} tools/tasks/tasks.py * {flag}*)", deny)
-                        self.assertIn(f"{tool}({py} * tasks.py * {flag}*)", deny)
+        """The `--as human` deny rules in .claude/settings.json match the ways an agent writes the command.
 
+        Approximates Claude Code's matching: `*` matches anything, everything else is literal.
+        """
+        deny = json.loads((REPO / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+
+        def denied(tool: str, command: str) -> bool:
+            for rule in deny:
+                m = re.fullmatch(rf"{tool}\((.*)\)", rule)
+                if m and re.fullmatch(".*".join(map(re.escape, m.group(1).split("*"))), command, re.S):
+                    return True
+            return False
+
+        blocked = [
+            "python tools/tasks/tasks.py set T-0001 --status done --as human --force",
+            "python ./tools/tasks/tasks.py set T-0001 --status done --as human",
+            "python3 C:/gitclone/heimdall/tools/tasks/tasks.py set T-0001 --as=human --status done",
+            "py -3 tools/tasks/tasks.py set T-0001 --status done --as 'human' --force",
+            "cd tools/tasks && python tasks.py set T-0001 --status done --as human",
+            "python tools\\tasks\\tasks.py set T-0001 --status done --as human",
+            "& python tools/tasks/tasks.py set T-0001 --status done --as \"human\"",
+        ]
+        allowed = [
+            "python tools/tasks/tasks.py set T-0001 --status done --as senior-tester",
+            "python tools/tasks/tasks.py list",
+            "python tools/tasks/tasks.py new --owner human --from system-architect --title x",
+        ]
+        for tool in ("Bash", "PowerShell"):
+            for command in blocked:
+                with self.subTest(tool=tool, command=command):
+                    self.assertTrue(denied(tool, command))
+            for command in allowed:
+                with self.subTest(tool=tool, command=command):
+                    self.assertFalse(denied(tool, command))
+        with self.assertRaises(SystemExit):  # no abbreviations: `--a human` can't dodge the rule
+            self.run_cmd("set", "T-0001", "--a", "human")
     def test_changing_the_verifier(self):
         self.new("Ship it")  # verified by senior-tester
         for args in (["--verify", ""], ["--verify", "code-reviewer"]):  # empty isn't a verifier; swap needs --force

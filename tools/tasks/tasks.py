@@ -400,10 +400,12 @@ def cmd_check(root: Path, a: argparse.Namespace) -> int:
 # ------------------------------------------------------------------------------- main
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # allow_abbrev=False: `--a human` must not slip past the `--as*human` deny rule in .claude/settings.json
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 allow_abbrev=False)
     ap.add_argument("--root", type=Path, default=ROOT)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    n = sub.add_parser("new", help="create a task")
+    n = sub.add_parser("new", help="create a task", allow_abbrev=False)
     n.add_argument("--title", required=True)
     n.add_argument("--owner", required=True, help=", ".join(OWNERS))
     n.add_argument("--from", dest="source", required=True, help="who creates it")
@@ -413,13 +415,13 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--requirements", help="comma-separated IDs, e.g. TWN-RT-01,UPD-03")
     n.add_argument("--brief", help="path of the design brief or ADR")
     n.add_argument("--depends", help="comma-separated task IDs that must be done first")
-    ls = sub.add_parser("list", help="list tasks (open ones by default)")
+    ls = sub.add_parser("list", help="list tasks (open ones by default)", allow_abbrev=False)
     ls.add_argument("--owner", choices=OWNERS)
     ls.add_argument("--status", choices=STATUSES)
     ls.add_argument("--all", action="store_true", help="include done and cancelled")
-    nx = sub.add_parser("next", help="the task an agent should work on now")
+    nx = sub.add_parser("next", help="the task an agent should work on now", allow_abbrev=False)
     nx.add_argument("owner", choices=OWNERS)
-    st = sub.add_parser("set", help="change status, owner, verifier, priority, links or dependencies")
+    st = sub.add_parser("set", help="change status, owner, verifier, priority, links or dependencies", allow_abbrev=False)
     st.add_argument("id")
     st.add_argument("--status", choices=STATUSES)
     st.add_argument("--owner", choices=OWNERS)
@@ -431,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("--brief")
     st.add_argument("--depends", help="replaces the dependency list (comma-separated IDs)")
     st.add_argument("--force", action="store_true", help="human: done without review; anyone: change the verifier")
-    sub.add_parser("check", help="validate all task files")
+    sub.add_parser("check", help="validate all task files", allow_abbrev=False)
     a = ap.parse_args(argv)
     root = a.root.resolve()
     return {"new": cmd_new, "list": cmd_list, "next": cmd_next, "set": cmd_set, "check": cmd_check}[a.cmd](root, a)
