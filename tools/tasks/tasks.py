@@ -80,6 +80,7 @@ class Task:
     path: Path
     meta: dict[str, str] = field(default_factory=dict)
     body: str = ""
+    bad_encoding: bool = False  # read leniently; writing it back would lose the original bytes
 
     def __getitem__(self, key: str) -> str:
         return self.meta.get(key, "")
@@ -101,16 +102,22 @@ def slug(title: str) -> str:
 
 
 def parse(path: Path) -> Task:
-    text = path.read_bytes().decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
+    raw = path.read_bytes()
+    try:
+        raw.decode("utf-8")
+        bad = False
+    except UnicodeDecodeError:
+        bad = True
+    text = raw.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
     m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
     if not m:
-        return Task(path, {}, text)
+        return Task(path, {}, text, bad)
     meta = {}
     for line in m.group(1).split("\n"):  # only \n ends a header line (see clean())
         if ":" in line:
             k, v = line.split(":", 1)
             meta[k.strip()] = v.strip()
-    return Task(path, meta, m.group(2))
+    return Task(path, meta, m.group(2), bad)
 
 
 def render(task: Task) -> bytes:
@@ -121,6 +128,8 @@ def render(task: Task) -> bytes:
 
 def dump(task: Task) -> None:
     """Atomic rewrite: readers never see a half-written file."""
+    if task.bad_encoding:
+        raise SystemExit(f"error: {task.path.name} is not valid UTF-8; re-save it as UTF-8 before changing it")
     tmp = task.path.with_name(f".{task.path.name}.{os.getpid()}.tmp")
     try:
         tmp.write_bytes(render(task))
@@ -352,9 +361,7 @@ def validate(root: Path) -> list[str]:
     ids = [t["id"] for t in tasks]
     for t in tasks:
         name = t.path.name
-        try:
-            t.path.read_bytes().decode("utf-8")
-        except UnicodeDecodeError:
+        if t.bad_encoding:
             errors.append(f"{name}: not valid UTF-8; re-save it as UTF-8")
         if not t.meta:
             errors.append(f"{name}: no front matter")

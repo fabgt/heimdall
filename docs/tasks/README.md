@@ -45,7 +45,7 @@ No agent closes its own work. Every task has a verifier, chosen from the owner u
 | infra-architect, system-architect, senior-tester | code-reviewer | The pre-push review gets the criteria of every task in `review` that the pushed commits mention (`T-NNNN`). No critical or major finding and criteria met: `done`. Otherwise back to `open`, with the reason in the task's Result. Commit the updated `docs/tasks/` files afterwards. |
 | human | human | You. |
 
-A human can always close a task, even without review: `--as human --force`. A push whose commits were all triaged as trivial skips the deep review, so its tasks stay in `review`; the hook prints the manual review command that closes them. `REVIEW_TASKS=0` stops the review from touching tasks.
+A human can always close a task, even without review: `--as human --force`. Agents can't: `.claude/settings.json` denies `--as human` to them (a guardrail, not a sandbox). A push that mentions a task waiting for code-reviewer always gets the deep review, even if its commits were triaged as trivial (design and docs tasks). Tasks are updated before the remote accepts the push: if the push is rejected, undo it with `git checkout -- docs/tasks/`. A listed task the reviewer gave no verdict for stays in `review` and is named in the log and the report. `REVIEW_TASKS=0` stops the review from touching tasks.
 
 ## Status
 

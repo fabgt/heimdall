@@ -160,7 +160,31 @@
       "PowerShell(terraform taint *)",
       "PowerShell(terraform * taint *)",
       "PowerShell(terraform untaint *)",
-      "PowerShell(terraform * untaint *)"
+      "PowerShell(terraform * untaint *)",
+      "Bash(python tools/tasks/tasks.py * --as human*)",
+      "Bash(python * tasks.py * --as human*)",
+      "Bash(python tools/tasks/tasks.py * --as=human*)",
+      "Bash(python * tasks.py * --as=human*)",
+      "Bash(python3 tools/tasks/tasks.py * --as human*)",
+      "Bash(python3 * tasks.py * --as human*)",
+      "Bash(python3 tools/tasks/tasks.py * --as=human*)",
+      "Bash(python3 * tasks.py * --as=human*)",
+      "Bash(py tools/tasks/tasks.py * --as human*)",
+      "Bash(py * tasks.py * --as human*)",
+      "Bash(py tools/tasks/tasks.py * --as=human*)",
+      "Bash(py * tasks.py * --as=human*)",
+      "PowerShell(python tools/tasks/tasks.py * --as human*)",
+      "PowerShell(python * tasks.py * --as human*)",
+      "PowerShell(python tools/tasks/tasks.py * --as=human*)",
+      "PowerShell(python * tasks.py * --as=human*)",
+      "PowerShell(python3 tools/tasks/tasks.py * --as human*)",
+      "PowerShell(python3 * tasks.py * --as human*)",
+      "PowerShell(python3 tools/tasks/tasks.py * --as=human*)",
+      "PowerShell(python3 * tasks.py * --as=human*)",
+      "PowerShell(py tools/tasks/tasks.py * --as human*)",
+      "PowerShell(py * tasks.py * --as human*)",
+      "PowerShell(py tools/tasks/tasks.py * --as=human*)",
+      "PowerShell(py * tasks.py * --as=human*)"
     ]
   }
 }

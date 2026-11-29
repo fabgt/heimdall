@@ -331,7 +331,8 @@ class TaskVerdicts(unittest.TestCase):
 
     def setUp(self):
         RepoTests.setUp(self)
-        self.base = self.repo.commit({"tools/tasks/tasks.py": self.TASKS_PY.read_text(encoding="utf-8")}, "board")
+        self.base = self.repo.commit({"tools/tasks/tasks.py": self.TASKS_PY.read_text(encoding="utf-8"),
+                                      ".gitignore": ".reviews/\n"}, "board")
         self.tasks = review.task_module()
         root = self.repo.path
         for owner, title in (("infra-architect", "Bus config"), ("senior-developer", "Ingest"),
@@ -379,18 +380,38 @@ class TaskVerdicts(unittest.TestCase):
         self.pre_push(head, self.verdict(met=False))
         self.assertEqual(self.status("T-0001"), "open")
 
-    def test_trivial_push_leaves_task_in_review_with_a_hint(self):
-        head = self.repo.commit({"docs/a.md": "x\n"}, "T-0001: note")
-        quiet(review.hook_post_commit, head)
-        patcher, calls = self.fake_agent(self.verdict())
+    def push_capturing_log(self, head: str, result: dict) -> tuple[int, str]:
+        patcher, calls = self.fake_agent(result)
         err = io.StringIO()
         stdin = io.StringIO(f"refs/heads/main {head} refs/heads/main {self.base}\n")
         with patcher, mock.patch.object(sys, "stdin", stdin), contextlib.redirect_stderr(err), \
                 contextlib.redirect_stdout(io.StringIO()):
             review.hook_pre_push("origin")
-        self.assertEqual(len(calls), 0)
+        return len(calls), err.getvalue()
+
+    def test_trivial_push_with_a_task_to_verify_forces_the_deep_review(self):
+        head = self.repo.commit({"docs/a.md": "x\n"}, "T-0001: design note")
+        quiet(review.hook_post_commit, head)
+        calls, err = self.push_capturing_log(head, self.verdict())
+        self.assertEqual(calls, 1)
+        self.assertIn("running the deep review", err)
+        self.assertEqual(self.status("T-0001"), "done")
+        self.assertIn("git checkout -- docs/tasks/", err)  # warning in case the push is rejected
+        self.base = self.repo.commit({}, "record closed task")  # the push range starts after this
+        head = self.repo.commit({"docs/c.md": "z\n"}, "no task here")
+        quiet(review.hook_post_commit, head)
+        self.assertTrue(review.all_triaged_trivial([head]))
+        self.assertEqual(self.push_capturing_log(head, self.verdict())[0], 0)  # no task: skipped as before
+
+    def test_listed_task_without_verdict_is_reported(self):
+        head = self.repo.commit({"app.py": "print(10)\n"}, "T-0001")
+        r = deep_result()
+        r["tasks"] = []
+        calls, err = self.push_capturing_log(head, r)
+        self.assertIn("no verdict for T-0001", err)
         self.assertEqual(self.status("T-0001"), "review")
-        self.assertIn("T-0001 wait for code-reviewer", err.getvalue())
+        latest = (self.repo.path / ".reviews/latest.html").read_text(encoding="utf-8")
+        self.assertIn("T-0001: no verdict from the reviewer", latest)
 
     def test_verdicts_for_unlisted_tasks_are_ignored(self):
         head = self.repo.commit({"app.py": "print(7)\n"}, "T-0001 only")  # T-0003 is in review but not mentioned

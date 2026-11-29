@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -230,6 +231,21 @@ class TaskBoardTests(unittest.TestCase):
             b"verify: human\n---\n")
         self.assertEqual(tasks.find(self.root, "T-0001")["title"], "Fine")
         self.assertTrue(any("not valid UTF-8" in e for e in tasks.validate(self.root)))
+        bad = self.root / "docs/tasks/T-0002-bad.md"
+        before = bad.read_bytes()
+        with self.assertRaises(SystemExit):  # writing it back would replace the original bytes
+            self.run_cmd("set", "T-0002", "--priority", "P1")
+        self.assertEqual(bad.read_bytes(), before)
+
+    def test_agents_cannot_close_tasks_as_human(self):
+        """`.claude/settings.json` denies `--as human` to agents, for every python launcher and shell."""
+        deny = set(json.loads((REPO / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["deny"])
+        for tool in ("Bash", "PowerShell"):
+            for py in ("python", "python3", "py"):
+                for flag in ("--as human", "--as=human"):
+                    with self.subTest(tool=tool, py=py, flag=flag):
+                        self.assertIn(f"{tool}({py} tools/tasks/tasks.py * {flag}*)", deny)
+                        self.assertIn(f"{tool}({py} * tasks.py * {flag}*)", deny)
 
     def test_changing_the_verifier(self):
         self.new("Ship it")  # verified by senior-tester

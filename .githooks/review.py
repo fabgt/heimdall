@@ -413,7 +413,8 @@ def apply_task_verdicts(summary: dict) -> None:
         if outcome:
             changed.append(outcome)
     if changed:
-        log(f"review: tasks updated: {', '.join(changed)}. Commit docs/tasks/ to record it.")
+        log(f"review: tasks updated: {', '.join(changed)}. Commit docs/tasks/ to record it. "
+            "If the remote rejects this push, undo it with: git checkout -- docs/tasks/")
 
 
 def line_delta(f: dict) -> str:
@@ -498,6 +499,10 @@ def run_review(event: str, base: str, head: str, mode: str) -> dict | None:
         if extra:
             log(f"review: ignoring verdicts for tasks not listed in the prompt: {', '.join(extra)}")
         result["tasks"] = [t for t in result["tasks"] if t["id"] in listed]
+        result["tasks_missing"] = sorted(listed - {t["id"] for t in result["tasks"]})
+        if result["tasks_missing"]:
+            log(f"review: no verdict for {', '.join(result['tasks_missing'])}; they stay in review "
+                "(FORCE_REVIEW=1 to review again)")
         counts = {s: sum(1 for f in result["findings"] if f["severity"] == s) for s in SEVERITIES}
         verdict = "blocking" if counts["critical"] else "changes-requested" if counts["major"] else "ok"
         summary = {"kind": "REVIEW", "verdict": verdict, **counts, "questions": len(result["questions"]),
@@ -658,13 +663,13 @@ def hook_pre_push(remote: str) -> int:
         if not shas:
             continue
         if os.environ.get("FORCE_REVIEW") != "1" and all_triaged_trivial(shas):
-            log(f"review: all {len(shas)} commit(s) were triaged as trivial; deep review skipped "
-                "(FORCE_REVIEW=1 to run it).")
             waiting = [t["id"] for t in tasks_to_verify(base, local_sha)]
-            if waiting:
-                log(f"review: {', '.join(waiting)} wait for code-reviewer; only a deep review closes them. "
-                    f"Run: sh .githooks/review.sh manual {base[:7]} {local_sha[:7]} deep")
-            continue
+            if not waiting or os.environ.get("REVIEW_TASKS") == "0":
+                log(f"review: all {len(shas)} commit(s) were triaged as trivial; deep review skipped "
+                    "(FORCE_REVIEW=1 to run it).")
+                continue
+            log(f"review: commits are trivial, but {', '.join(waiting)} wait for code-reviewer: "
+                "running the deep review to verify them.")
         try:
             summary = run_review("pre-push", base, local_sha, "deep")
         except Exception as exc:  # noqa: BLE001 - reviewer failure never blocks, but keeps earlier blocks
@@ -771,10 +776,11 @@ def render_triage(ctx: dict, r: dict, meta: dict) -> str:
 
 
 def task_section(r: dict) -> str:
-    if not r.get("tasks"):
+    if not r.get("tasks") and not r.get("tasks_missing"):
         return ""
     items = ["%s: %s. %s" % (t["id"], "criteria met" if t["criteria_met"] else "not met", t["note"])
-             for t in r["tasks"]]
+             for t in r.get("tasks", [])]
+    items += ["%s: no verdict from the reviewer; it stays in review." % i for i in r.get("tasks_missing", [])]
     return "<h2>Tasks verified</h2>" + ul(items)
 
 
