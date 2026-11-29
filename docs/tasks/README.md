@@ -3,7 +3,7 @@
 How agents hand work to each other. Agents can't call each other, so each task is a file here, and you (or the main session) dispatch them.
 
 - One file per task: `T-NNNN-short-title.md`, with a small header (owner, status, priority, verifier, milestone, requirement IDs, brief, dependencies) and sections for context, acceptance criteria, notes and result.
-- The script [tools/tasks/tasks.py](../../tools/tasks/tasks.py) creates, lists and updates tasks, so no model tokens go into bookkeeping. Change the header with `tasks.py set` (status, owner, verifier, priority, milestone, requirements, brief, dependencies) and the body with `new --context/--criteria/--notes` and `tasks.py note`. Agents can't edit task files directly: `.claude/settings.json` denies Edit (and so Write) on `docs/tasks/T-*.md`, so a status can't be changed by hand. Humans can still edit them; run `tasks.py check` afterwards.
+- The script [tools/tasks/tasks.py](../../tools/tasks/tasks.py) creates, lists and updates tasks, so no model tokens go into bookkeeping. Change the header with `tasks.py set` (status, owner, verifier, priority, milestone, requirements, brief, dependencies) and the body with `new --context/--criteria/--notes` and `tasks.py note`. Agents can't edit task files with the file tools: `.claude/settings.json` denies Edit (and so Write) on `docs/tasks/T-*.md`. Like the `--as human` rule, this is a guardrail, not a sandbox: a shell write (`python -c`, `Set-Content`, `sed -i`) is not blocked. Humans can still edit task files; run `tasks.py check` afterwards.
 
 ## Who gives tasks to whom
 

@@ -285,7 +285,7 @@ class TaskBoardTests(unittest.TestCase):
 
     def test_agents_cannot_edit_task_files_directly(self):
         deny = json.loads((REPO / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
-        self.assertIn("Edit(docs/tasks/T-*.md)", deny)  # covers Write too; README.md stays editable
+        self.assertIn("Edit(/docs/tasks/T-*.md)", deny)  # anchored at the project root; covers Write too
 
     def test_new_fills_the_body(self):
         path = self.root / self.new("Bus", "infra-architect", "--context", "See brief 0001.",
@@ -312,6 +312,19 @@ class TaskBoardTests(unittest.TestCase):
                 self.run_cmd("note", "T-0001", "--section", "notes", "--text", text)
         self.assertEqual(tasks.find(self.root, "T-0001")["status"], "open")
         self.assertEqual(tasks.validate(self.root), [])
+
+    def test_angle_bracket_content_is_not_mistaken_for_the_placeholder(self):
+        path = self.root / self.new("Linked", "senior-developer", "--context", "<docs/design/briefs/0001.md>")
+        self.run_cmd("note", "T-0001", "--section", "context", "--text", "Also see ADR 0002.")
+        body = tasks.parse(path).body
+        self.assertIn("<docs/design/briefs/0001.md>\nAlso see ADR 0002.", body)
+
+    def test_criteria_lines_skip_blanks_and_keep_sub_lines(self):
+        path = self.root / self.new("Crit", "senior-developer", "--criteria", "first\n\n  - detail of first")
+        self.run_cmd("note", "T-0001", "--section", "criteria", "--text", "second\n\n  - detail\n- [x] third")
+        body = tasks.parse(path).body
+        self.assertIn("- [ ] first\n  - detail of first\n- [ ] second\n  - detail\n- [x] third\n", body)
+        self.assertNotIn("- [ ] \n", body)
 
     def test_abbreviated_options_are_rejected(self):
         """`--a human` must not expand to `--as human` and slip past the deny rule."""

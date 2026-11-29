@@ -161,8 +161,8 @@
       "PowerShell(terraform * taint *)",
       "PowerShell(terraform untaint *)",
       "PowerShell(terraform * untaint *)",
-      "Edit(docs/tasks/T-*.md)",
-    "Bash(*tasks.py*--as*human*)",
+      "Edit(/docs/tasks/T-*.md)",
+      "Bash(*tasks.py*--as*human*)",
       "PowerShell(*tasks.py*--as*human*)"
     ]
   }

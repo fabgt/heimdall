@@ -396,7 +396,9 @@ class TaskVerdicts(unittest.TestCase):
         self.assertEqual(calls, 1)
         self.assertIn("running the deep review", err)
         self.assertEqual(self.status("T-0001"), "done")
-        self.assertIn("git checkout -- docs/tasks/", err)  # warning in case the push is rejected
+        undo = err.split("git checkout -- ", 1)[1].splitlines()[0]  # warning in case the push is rejected
+        self.assertEqual(undo.split(), [self.tasks.find(self.repo.path, "T-0001").path.relative_to(
+            self.repo.path).as_posix()])  # only the file the hook changed
         self.base = self.repo.commit({}, "record closed task")  # the push range starts after this
         head = self.repo.commit({"docs/c.md": "z\n"}, "no task here")
         quiet(review.hook_post_commit, head)

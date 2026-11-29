@@ -15,7 +15,7 @@ Usage:
   python tools/tasks/tasks.py note T-0003 --section result --text "Added X; tests pass"
   python tools/tasks/tasks.py check            # validate every task file (exit 1 on errors)
 
-Agents can't edit task files directly (.claude/settings.json denies Edit on docs/tasks/T-*.md): they
+Agents can't edit task files with the file tools (.claude/settings.json denies Edit on docs/tasks/T-*.md): they
 write the body with `new --context/--criteria/--notes` and `note`, and the header with `set`.
 
 Status flow: open -> in-progress -> review -> done. No agent closes its own work: every task has a
@@ -80,11 +80,19 @@ BODY = """
 SECTIONS = {"context": "Context", "criteria": "Acceptance criteria", "notes": "Notes", "result": "Result"}
 
 
-def is_placeholder(text: str) -> bool:
-    s = text.strip()
-    if s.startswith("- [ ] "):
-        s = s[6:].strip()
-    return s.startswith("<") and s.endswith(">") and "\n" not in s
+def template_text(section: str) -> str:
+    m = re.search(rf"^## {re.escape(SECTIONS[section])}[ \t]*\n(.*?)(?=^## |\Z)", BODY, re.S | re.M)
+    return m.group(1).strip() if m else ""
+
+
+def criteria_lines(text: str) -> str:
+    """One checkbox per criterion: skip blank lines, keep checkboxes and indented sub-lines as they are."""
+    out = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        out.append(line if line.startswith(("- [", " ", "\t")) else f"- [ ] {line}")
+    return "\n".join(out)
 
 
 def add_to_section(body: str, section: str, text: str) -> str:
@@ -94,7 +102,7 @@ def add_to_section(body: str, section: str, text: str) -> str:
     if not m:
         return body.rstrip("\n") + f"\n\n{heading}\n\n{text.strip()}\n"
     current = m.group(1).strip()
-    content = text.strip() if not current or is_placeholder(current) else f"{current}\n{text.strip()}"
+    content = text.strip() if current in ("", template_text(section)) else f"{current}\n{text.strip()}"
     trailer = "\n" if m.end() < len(body) else ""
     return body[:m.start(1)] + f"\n{content}\n{trailer}" + body[m.end():]
 
@@ -250,8 +258,8 @@ def cmd_new(root: Path, a: argparse.Namespace) -> int:
     if a.context:
         body = add_to_section(body, "context", body_text(a.context, "--context"))
     if a.criteria:
-        items = [body_text(c, "--criteria") for c in a.criteria]
-        body = add_to_section(body, "criteria", "\n".join(f"- [ ] {c}" for c in items))
+        items = [criteria_lines(body_text(c, "--criteria")) for c in a.criteria]
+        body = add_to_section(body, "criteria", "\n".join(items))
     if a.notes:
         body = add_to_section(body, "notes", body_text(a.notes, "--notes"))
 
@@ -438,7 +446,7 @@ def cmd_note(root: Path, a: argparse.Namespace) -> int:
     t = find(root, a.id)
     text = body_text(a.text, "--text")
     if a.section == "criteria":
-        text = "\n".join(line if line.startswith("- [") else f"- [ ] {line}" for line in text.splitlines())
+        text = criteria_lines(text)
     t.body = add_to_section(t.body, a.section, text)
     dump(t)
     print(f"{a.id}: {SECTIONS[a.section]} updated")
