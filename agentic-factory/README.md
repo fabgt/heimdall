@@ -122,9 +122,11 @@ To change *what* is checked, edit the agent definitions. To change the rules, di
 | [commit-triage](../.claude/agents/commit-triage.md) | Sonnet | Quick check of each commit: "OK to merge" or "deeper review recommended" (git hook). | No (JSON only) |
 | [code-reviewer](../.claude/agents/code-reviewer.md) | Opus | Detailed review before each push (git hook). | No (JSON only) |
 | [system-architect](../.claude/agents/system-architect.md) | Opus | Application design sized to the current milestone (`docs/design/milestones.md`): load model, service scaling, APIs and events. Writes briefs in `docs/design/briefs/` that infra-architect answers; edits `schemas/` after approval. No code, no infra files. | Briefs; schemas after approval |
+| [senior-developer](../.claude/agents/senior-developer.md) | Sonnet | Implements board tasks (services, portal, fixes) with tests; follows briefs, schemas and architecture rules; hands work to senior-tester for verification. | Yes (code and tests) |
+| [senior-tester](../.claude/agents/senior-tester.md) | Sonnet | Test strategy and test code: contract, integration, e2e, simulator, load and rollout tests; proves milestone targets; verifies tasks in review; files bugs as developer tasks with a failing test. Never changes product code. | Yes (tests and test tooling) |
 | [infra-architect](../.claude/agents/infra-architect.md) | Opus | Infrastructure and deployment design: options, ADRs (`docs/adr/`), plans; implements under `deploy/` after approval. Starts from `tools/infra/inventory.py`. Never touches live clusters. | After approval |
 
-Use an agent by asking for it ("use the infra-architect agent to …") or with `claude --agent <name>`.
+Agents hand work to each other through the task board ([docs/tasks/](../docs/tasks/README.md)). Use an agent by asking for it ("use the infra-architect agent to …") or with `claude --agent <name>`.
 
 ---
 

@@ -22,8 +22,10 @@ deploy/helm/          Helm charts; deploy/local/ for the local cluster
 docs/adr/             architecture decision records
 docs/infra/           infrastructure backlog (open questions for infra-architect)
 docs/design/          milestones, scale targets and design briefs (system-architect)
+docs/tasks/           task board: one file per task, handed between agents
 tools/infra/          infra inventory and rule checks (stdlib Python, tests in tools/infra/tests/)
 tools/design/         load and capacity calculations (system-architect; created on first use)
+tools/tasks/          task board script (tasks.py)
 agentic-factory/      agent guidelines, templates, runbooks
 .claude/skills/       reusable agent skills
 ```
@@ -35,12 +37,13 @@ TODO: update once the first services exist.
 | Task | Command |
 |---|---|
 | Set up dev environment | TODO |
-| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests`, and `-s tools/design/tests` once it exists |
+| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests`, `-s tools/tasks/tests`, and `-s tools/design/tests` once it exists |
 | Test one service | TODO |
 | Lint / format / type check | TODO |
 | Build a service image | TODO |
 | Start local cluster | TODO |
 | Deploy to local cluster | TODO |
+| Task board: list, next task for an agent, create, update | `python tools/tasks/tasks.py list \| next <agent> \| new ... \| set <id> --status <s>` |
 | Infrastructure inventory (charts, Argo CD, ADRs, rule checks) | `python tools/infra/inventory.py [--render] [--strict]` |
 | Enable review git hooks (once per clone) | `git config core.hooksPath .githooks` |
 | Review a commit range on demand | `sh .githooks/review.sh manual <base> <head> [deep\|triage]` → `.reviews/latest.html` |
@@ -108,7 +111,7 @@ Prices are the published API rates as of 2026-11. With a subscription the same r
 2. **Plan:** for anything beyond a small fix, write a step-by-step plan with validation and acceptance criteria per step. Wait for approval.
 3. **Pilot:** apply the change to one small case first (one service, one schema, one sample) and check it.
 4. **Expand and validate:** finish the work, run the tests and checks listed above, and report the results honestly, including failures.
-5. **Look for a skill or agent first:** if `.claude/skills/` has one for the task, follow it. For application design, scaling and milestone targets, use the `system-architect` agent. For infrastructure and deployment design, use the `infra-architect` agent (`.claude/agents/`). They agree through briefs in `docs/design/briefs/`.
+5. **Look for a skill or agent first:** if `.claude/skills/` has one for the task, follow it. For application design, scaling and milestone targets, use the `system-architect` agent. For infrastructure and deployment design, use the `infra-architect` agent (`.claude/agents/`). They agree through briefs in `docs/design/briefs/`. `senior-developer` implements and `senior-tester` tests and verifies. Work moves between agents as tasks on the board (`docs/tasks/`).
 6. **After committing:** each commit is triaged (rules, else `commit-triage` on Sonnet) as "OK to merge" or "deeper review recommended". The `code-reviewer` agent (Opus) reviews before each push, unless all commits were triaged trivial. **A critical finding blocks the push.** Fix it, or override deliberately with `REVIEW_BLOCK=0`. Read `.reviews/latest.html`, answer its questions, and address `major` findings before merging. Never commit `.reviews/`.
 
 ## Stop and ask a human when

@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Task board for Heimdall agents: one Markdown file per task in docs/tasks/.
+
+Agents can't call each other. They hand work over through task files, and a human or the
+main session dispatches them ("run the next task for senior-developer"). This script does the
+mechanical part, so no model tokens are spent on numbering, listing or status changes.
+
+Usage:
+  python tools/tasks/tasks.py new --owner senior-developer --from system-architect \
+      --title "Implement sensor-ingest MQTT endpoint" [--priority P1] [--brief PATH] \
+      [--depends T-0001,T-0002] [--verify senior-tester] [--milestone M3] [--requirements TWN-RT-01]
+  python tools/tasks/tasks.py list [--owner NAME] [--status STATUS] [--all]
+  python tools/tasks/tasks.py next NAME        # the task NAME should work on now
+  python tools/tasks/tasks.py set T-0003 --status review [--owner NAME]
+  python tools/tasks/tasks.py check            # validate every task file (exit 1 on errors)
+
+Status flow: open -> in-progress -> review (if --verify is set) -> done.
+Also: blocked (waiting on something outside the board), needs-human, cancelled.
+Stdlib only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+OWNERS = ("system-architect", "infra-architect", "senior-developer", "senior-tester", "human")
+STATUSES = ("open", "in-progress", "review", "done", "blocked", "needs-human", "cancelled")
+CLOSED = ("done", "cancelled")
+PRIORITIES = ("P1", "P2", "P3")
+FIELDS = ("id", "title", "owner", "status", "priority", "from", "verify", "milestone",
+          "requirements", "brief", "depends")
+TASK_FILE = re.compile(r"^T-(\d{4})-[a-z0-9-]+\.md$")
+
+BODY = """
+## Context
+
+<Why this task exists. Link the brief, ADR or failing test. Keep it short: the owner reads the linked files.>
+
+## Acceptance criteria
+
+- [ ] <Observable, testable result, with requirement IDs (e.g. "p95 latency <= 500 ms at M3 load, TWN-RT-01")>
+
+## Notes
+
+<Constraints, hints, things not to do.>
+
+## Result
+
+<Filled in by the owner when done: what changed (files, commits), how it was verified, follow-up tasks created.>
+"""
+
+
+@dataclass
+class Task:
+    path: Path
+    meta: dict[str, str] = field(default_factory=dict)
+    body: str = ""
+
+    def __getitem__(self, key: str) -> str:
+        return self.meta.get(key, "")
+
+    @property
+    def deps(self) -> list[str]:
+        return [d.strip() for d in self["depends"].split(",") if d.strip()]
+
+
+# ------------------------------------------------------------------------------ files
+
+def tasks_dir(root: Path) -> Path:
+    return root / "docs" / "tasks"
+
+
+def slug(title: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    return s[:50].rstrip("-") or "task"
+
+
+def parse(path: Path) -> Task:
+    text = path.read_text(encoding="utf-8")
+    m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text, re.S)
+    if not m:
+        return Task(path, {}, text)
+    meta = {}
+    for line in m.group(1).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            meta[k.strip()] = v.strip()
+    return Task(path, meta, m.group(2))
+
+
+def dump(task: Task) -> None:
+    head = "\n".join(f"{k}: {task.meta.get(k, '')}" for k in FIELDS)
+    task.path.write_bytes(f"---\n{head}\n---\n{task.body}".encode("utf-8"))
+
+
+def load_all(root: Path) -> list[Task]:
+    d = tasks_dir(root)
+    if not d.is_dir():
+        return []
+    return [parse(p) for p in sorted(d.iterdir()) if TASK_FILE.match(p.name)]
+
+
+def find(root: Path, task_id: str) -> Task:
+    for t in load_all(root):
+        if t["id"] == task_id:
+            return t
+    raise SystemExit(f"error: no task {task_id}")
+
+
+# ---------------------------------------------------------------------------- commands
+
+def cmd_new(root: Path, a: argparse.Namespace) -> int:
+    for name, value, allowed in (("owner", a.owner, OWNERS), ("from", a.source, OWNERS),
+                                 ("priority", a.priority, PRIORITIES)):
+        if value not in allowed:
+            raise SystemExit(f"error: --{name} must be one of {', '.join(allowed)}")
+    if a.verify and a.verify not in OWNERS:
+        raise SystemExit(f"error: --verify must be one of {', '.join(OWNERS)}")
+    if not a.title.strip():
+        raise SystemExit("error: --title is empty")
+    existing = load_all(root)
+    known = {t["id"] for t in existing}
+    deps = [d.strip() for d in (a.depends or "").split(",") if d.strip()]
+    missing = [d for d in deps if d not in known]
+    if missing:
+        raise SystemExit(f"error: unknown dependencies: {', '.join(missing)}")
+    number = max((int(TASK_FILE.match(t.path.name).group(1)) for t in existing), default=0) + 1
+    task_id = f"T-{number:04d}"
+    d = tasks_dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    task = Task(d / f"{task_id}-{slug(a.title)}.md", {
+        "id": task_id, "title": a.title.strip(), "owner": a.owner, "status": "open",
+        "priority": a.priority, "from": a.source, "verify": a.verify or "",
+        "milestone": a.milestone or "", "requirements": a.requirements or "",
+        "brief": a.brief or "", "depends": ", ".join(deps)}, BODY)
+    dump(task)
+    print(task.path.relative_to(root).as_posix())
+    return 0
+
+
+def row(t: Task) -> str:
+    extra = f" (verify: {t['verify']})" if t["verify"] else ""
+    deps = f" after {t['depends']}" if t["depends"] else ""
+    return (f"| {t['id']} | {t['priority']} | {t['status']} | {t['owner']}{extra} | {t['title']}{deps} "
+            f"| {t.path.name} |")
+
+
+def cmd_list(root: Path, a: argparse.Namespace) -> int:
+    tasks = [t for t in load_all(root)
+             if (a.all or a.status or t["status"] not in CLOSED)
+             and (not a.owner or a.owner in (t["owner"], t["verify"]))
+             and (not a.status or t["status"] == a.status)]
+    if not tasks:
+        print("No matching tasks.")
+        return 0
+    tasks.sort(key=lambda t: (t["priority"], t["id"]))
+    print("| ID | Prio | Status | Owner | Title | File |\n|---|---|---|---|---|---|")
+    print("\n".join(row(t) for t in tasks))
+    return 0
+
+
+def ready(t: Task, by_id: dict[str, Task]) -> bool:
+    return all(by_id.get(d) is not None and by_id[d]["status"] == "done" for d in t.deps)
+
+
+def pick_next(root: Path, owner: str) -> Task | None:
+    """In-progress first (finish what you started), then reviews to verify, then open tasks."""
+    tasks = load_all(root)
+    by_id = {t["id"]: t for t in tasks}
+    order = lambda t: (t["priority"], t["id"])  # noqa: E731
+    groups = (
+        [t for t in tasks if t["owner"] == owner and t["status"] == "in-progress"],
+        [t for t in tasks if t["verify"] == owner and t["status"] == "review"],
+        [t for t in tasks if t["owner"] == owner and t["status"] == "open" and ready(t, by_id)],
+    )
+    for group in groups:
+        if group:
+            return sorted(group, key=order)[0]
+    return None
+
+
+def cmd_next(root: Path, a: argparse.Namespace) -> int:
+    t = pick_next(root, a.owner)
+    if t is None:
+        print(f"No task ready for {a.owner}.")
+        return 0
+    action = "verify" if t["status"] == "review" and t["verify"] == a.owner else "work on"
+    print(f"{a.owner} should {action} {t['id']} ({t['status']}, {t['priority']}): {t['title']}")
+    print(t.path.relative_to(root).as_posix())
+    return 0
+
+
+def cmd_set(root: Path, a: argparse.Namespace) -> int:
+    t = find(root, a.id)
+    if a.status:
+        if a.status not in STATUSES:
+            raise SystemExit(f"error: --status must be one of {', '.join(STATUSES)}")
+        if a.status == "review" and not t["verify"]:
+            raise SystemExit(f"error: {a.id} has no verifier; set status done, or --verify NAME first")
+        t.meta["status"] = a.status
+    if a.owner:
+        if a.owner not in OWNERS:
+            raise SystemExit(f"error: --owner must be one of {', '.join(OWNERS)}")
+        t.meta["owner"] = a.owner
+    if a.verify is not None:
+        if a.verify and a.verify not in OWNERS:
+            raise SystemExit(f"error: --verify must be one of {', '.join(OWNERS)}")
+        t.meta["verify"] = a.verify
+    dump(t)
+    print(row(t))
+    return 0
+
+
+def validate(root: Path) -> list[str]:
+    errors, tasks = [], load_all(root)
+    ids = [t["id"] for t in tasks]
+    for t in tasks:
+        name = t.path.name
+        if not t.meta:
+            errors.append(f"{name}: no front matter")
+            continue
+        m = TASK_FILE.match(name)
+        if t["id"] != f"T-{m.group(1)}":
+            errors.append(f"{name}: id {t['id']!r} doesn't match the file name")
+        if not t["title"]:
+            errors.append(f"{name}: empty title")
+        for key, allowed in (("owner", OWNERS), ("from", OWNERS), ("status", STATUSES),
+                             ("priority", PRIORITIES)):
+            if t[key] not in allowed:
+                errors.append(f"{name}: {key} {t[key]!r} not in {', '.join(allowed)}")
+        if t["verify"] and t["verify"] not in OWNERS:
+            errors.append(f"{name}: verify {t['verify']!r} not in {', '.join(OWNERS)}")
+        if t["status"] == "review" and not t["verify"]:
+            errors.append(f"{name}: status review without a verifier")
+        for d in t.deps:
+            if d not in ids:
+                errors.append(f"{name}: unknown dependency {d}")
+            elif d == t["id"]:
+                errors.append(f"{name}: depends on itself")
+    errors += [f"duplicate id {i}" for i in sorted({i for i in ids if ids.count(i) > 1})]
+    return errors
+
+
+def cmd_check(root: Path, a: argparse.Namespace) -> int:
+    errors = validate(root)
+    print("\n".join(errors) if errors else f"OK: {len(load_all(root))} tasks")
+    return 1 if errors else 0
+
+
+# ------------------------------------------------------------------------------- main
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--root", type=Path, default=ROOT)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    n = sub.add_parser("new", help="create a task")
+    n.add_argument("--title", required=True)
+    n.add_argument("--owner", required=True, help=", ".join(OWNERS))
+    n.add_argument("--from", dest="source", required=True, help="who creates it")
+    n.add_argument("--priority", default="P2", help="P1 | P2 | P3")
+    n.add_argument("--verify", help="who verifies before done (e.g. senior-tester)")
+    n.add_argument("--milestone")
+    n.add_argument("--requirements", help="comma-separated IDs, e.g. TWN-RT-01,UPD-03")
+    n.add_argument("--brief", help="path of the design brief or ADR")
+    n.add_argument("--depends", help="comma-separated task IDs that must be done first")
+    ls = sub.add_parser("list", help="list tasks (open ones by default)")
+    ls.add_argument("--owner")
+    ls.add_argument("--status")
+    ls.add_argument("--all", action="store_true", help="include done and cancelled")
+    nx = sub.add_parser("next", help="the task an agent should work on now")
+    nx.add_argument("owner", choices=OWNERS)
+    st = sub.add_parser("set", help="change status, owner or verifier")
+    st.add_argument("id")
+    st.add_argument("--status")
+    st.add_argument("--owner")
+    st.add_argument("--verify")
+    sub.add_parser("check", help="validate all task files")
+    a = ap.parse_args(argv)
+    root = a.root.resolve()
+    return {"new": cmd_new, "list": cmd_list, "next": cmd_next, "set": cmd_set, "check": cmd_check}[a.cmd](root, a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
