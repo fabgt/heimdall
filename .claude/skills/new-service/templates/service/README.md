@@ -30,6 +30,8 @@ TODO (or "none, stateless").
 |---|---|---|
 | `LOG_LEVEL` | `INFO` | Log level (JSON logs on stdout). |
 | `SERVICE_VERSION` | `0.0.0` | Set by the image build / Helm chart. |
+| `GRACEFUL_SHUTDOWN_SECONDS` | `20` | Time given to in-flight requests after SIGTERM. Set by the Helm chart (`gracefulShutdownSeconds`). |
+| `PORT` | `8080` | Listen port. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | OTLP/HTTP endpoint. Tracing is off when unset. |
 
 ## Development
@@ -39,7 +41,7 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
 pip install -e ".[dev]"
 pytest
-uvicorn __PACKAGE_NAME__.main:app --reload --port 8080
+uvicorn __PACKAGE_NAME__.main:app --reload --port 8080   # dev; the container runs: python -m __PACKAGE_NAME__
 ```
 
 Deployment: Helm chart in [`deploy/helm/__SERVICE_NAME__`](../../deploy/helm/__SERVICE_NAME__).

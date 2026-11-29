@@ -5,7 +5,7 @@ from __PACKAGE_NAME__.main import create_app
 
 
 def make_app():
-    return create_app(Settings(version="test"))
+    return create_app(Settings(version="test"), configure_logging=False)
 
 
 def test_not_ready_before_startup():
@@ -25,6 +25,28 @@ def test_not_ready_after_shutdown():
     with TestClient(app):
         assert app.state.health.ready
     assert not app.state.health.ready
+
+
+def test_caplog_still_works(caplog):
+    with caplog.at_level("INFO"), TestClient(make_app()):
+        pass
+    assert any(r.getMessage() == "started" for r in caplog.records)
+
+
+def test_json_logging_covers_uvicorn():
+    import logging
+
+    from __PACKAGE_NAME__.observability import setup_logging
+
+    root = logging.getLogger()
+    saved = root.handlers[:], root.level
+    try:
+        setup_logging("INFO")
+        uv = logging.getLogger("uvicorn.error")
+        assert uv.propagate and not uv.handlers
+    finally:
+        root.handlers[:], level = saved
+        root.setLevel(level)
 
 
 def test_metrics_exposed():

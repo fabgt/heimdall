@@ -1,0 +1,324 @@
+"""Tests for .githooks/review.py (stdlib unittest, no model calls).
+
+Run: python -m unittest discover -s .githooks/tests -v
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import review  # noqa: E402
+
+
+def run(*args: str, cwd: Path) -> str:
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class TempRepo:
+    """A throwaway git repo; the process cwd is moved into it for the duration."""
+
+    def __enter__(self) -> TempRepo:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self._tmp.name)
+        self._old_cwd = os.getcwd()
+        run("git", "init", "-q", "-b", "main", cwd=self.path)
+        run("git", "config", "user.email", "t@example.com", cwd=self.path)
+        run("git", "config", "user.name", "Test", cwd=self.path)
+        run("git", "config", "commit.gpgsign", "false", cwd=self.path)
+        os.chdir(self.path)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        os.chdir(self._old_cwd)
+        self._tmp.cleanup()
+
+    def commit(self, files: dict[str, str], message: str = "change") -> str:
+        for name, content in files.items():
+            p = self.path / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content, encoding="utf-8")
+        run("git", "add", "-A", cwd=self.path)
+        run("git", "commit", "-q", "-m", message, cwd=self.path)
+        return run("git", "rev-parse", "HEAD", cwd=self.path)
+
+
+def finding(severity: str = "minor", **kw) -> dict:
+    base = {"severity": severity, "category": "c", "file": "app.py", "line": 1, "title": "t", "code": "",
+            "problem": "p", "suggestion": "s", "requirement": ""}
+    return {**base, **kw}
+
+
+def deep_result(*findings: dict) -> dict:
+    return {"summary": "s", "findings": list(findings), "positives": [], "not_checked": [], "questions": []}
+
+
+META = {"model": "test", "cost": 0.0, "seconds": 0, "tokens_in": 0, "tokens_out": 0}
+
+
+def quiet(fn, *args, **kwargs):
+    """Call fn with stdout/stderr captured; returns (result, stdout)."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        result = fn(*args, **kwargs)
+    return result, out.getvalue()
+
+
+# ----------------------------------------------------------------- pure functions
+
+class TrivialDocRule(unittest.TestCase):
+    def test_allowlist(self):
+        cases = {
+            "docs/guide.md": True, "docs/a/b.rst": True, "services/map-service/README.md": True,
+            "services/x/requirements.txt": False, "docs/notes.txt": False, "README.md": False,
+            "services/x/AGENTS.md": False, "docs/CLAUDE.md": False, ".github/copilot-instructions.md": False,
+            ".claude/skills/x/SKILL.md": False, "agentic-factory/runbooks/r.md": False,
+            "services/x/docs/README.md": False, "LICENSE": False, "docs/img.png": False,
+        }
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                self.assertEqual(review.is_trivial_doc(path), expected)
+
+    def test_rule_triage(self):
+        f = lambda p, n=5: {"path": p, "added": n, "deleted": 0, "binary": False}  # noqa: E731
+        self.assertEqual(review.rule_triage([])["decision"], "merge")
+        self.assertEqual(review.rule_triage([f("docs/a.md"), f("services/x/README.md")])["decision"], "merge")
+        self.assertIsNone(review.rule_triage([f("docs/a.md"), f("services/x/requirements.txt")]))
+        self.assertIsNone(review.rule_triage([f("docs/a.md", review.TRIVIAL_MAX_LINES + 1)]))
+        self.assertIsNone(review.rule_triage([{**f("docs/a.md"), "binary": True}]))
+
+
+class JsonFromText(unittest.TestCase):
+    def test_fenced_bare_and_none(self):
+        self.assertEqual(review.json_from_text('x\n```json\n{"a": 1}\n```'), {"a": 1})
+        self.assertEqual(review.json_from_text('result: {"a": {"b": 2}} done'), {"a": {"b": 2}})
+        self.assertIsNone(review.json_from_text("no json here"))
+        self.assertIsNone(review.json_from_text("```json\n[1, 2]\n```"))
+
+
+class Normalize(unittest.TestCase):
+    def test_triage_falls_back_to_safe_values(self):
+        t = review.normalize_triage({"decision": "maybe", "risk": None, "changes": "one"})
+        self.assertEqual((t["decision"], t["risk"], t["changes"], t["questions"]), ("deep-review", "medium", ["one"], []))
+        self.assertTrue(t["reason"])
+
+    def test_deep_coerces_findings(self):
+        d = review.normalize_deep({"findings": [
+            {"severity": "BLOCKER", "line": "abc"}, {"severity": "question", "title": "Intended?"},
+            "junk", {"severity": "Major", "line": "12"}, {"severity": "nit", "line": -3}]})
+        self.assertEqual([f["severity"] for f in d["findings"]], ["minor", "major", "nit"])
+        self.assertEqual([f["line"] for f in d["findings"]], [0, 12, 0])
+        self.assertEqual(d["questions"], ["Intended?"])
+        for f in d["findings"]:
+            for key in ("file", "title", "code", "problem", "suggestion", "requirement", "category"):
+                self.assertIsInstance(f[key], str)
+
+
+class Rendering(unittest.TestCase):
+    ctx = {"event": "manual", "range": "a..b", "branch": "main", "date": "2026-01-01 00:00",
+           "commits": [{"short": "abc1234", "author": "<me>", "subject": "x"}],
+           "files": [{"path": "app.py", "status": "modified", "added": 1, "deleted": 0, "binary": False}],
+           "deep_command": "sh .githooks/review.sh manual a b"}
+
+    def test_deep_escapes_and_handles_odd_findings(self):
+        r = review.normalize_deep(deep_result(finding("critical", code="<script>alert(1)</script>"),
+                                              finding("minor", file="", line=0, requirement="UPD-04")))
+        html_out = review.render_deep(self.ctx, r, META, {"critical": 1, "major": 0, "minor": 1, "nit": 0}, "blocking")
+        self.assertNotIn("<script>", html_out)
+        self.assertIn("&lt;script&gt;", html_out)
+        self.assertIn("&lt;me&gt;", html_out)
+        self.assertIn("UPD-04", html_out)
+
+    def test_triage_shows_command_only_for_deep_review(self):
+        deep = review.render_triage(self.ctx, review.triage_result("deep-review", "high", "r"), META)
+        merge = review.render_triage(self.ctx, review.triage_result("merge", "low", "r"), META)
+        self.assertIn("review.sh manual", deep)
+        self.assertNotIn("review.sh manual", merge)
+
+
+class ModelGuard(unittest.TestCase):
+    def test_fable_needs_explicit_opt_in(self):
+        with mock.patch.dict(os.environ, {"REVIEW_MODEL": "fable"}, clear=False):
+            os.environ.pop("ALLOW_FABLE", None)
+            self.assertEqual(review.pick_model("deep"), "opus")
+            with mock.patch.dict(os.environ, {"ALLOW_FABLE": "1"}):
+                self.assertEqual(review.pick_model("deep"), "fable")
+
+    def test_defaults(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TRIAGE_MODEL", None)
+            os.environ.pop("REVIEW_MODEL", None)
+            self.assertEqual(review.pick_model("triage"), "sonnet")
+            self.assertEqual(review.pick_model("deep"), "opus")
+
+
+# ------------------------------------------------------------- repo-based tests
+
+class RepoTests(unittest.TestCase):
+    def setUp(self):
+        self.env = mock.patch.dict(os.environ, {}, clear=False)
+        self.env.start()
+        for var in ("SKIP_REVIEW", "FORCE_REVIEW", "REVIEW_BLOCK"):
+            os.environ.pop(var, None)
+        self.repo = TempRepo().__enter__()
+        self.base = self.repo.commit({"app.py": "print(1)\n"}, "init")
+
+    def tearDown(self):
+        self.repo.__exit__()
+        self.env.stop()
+
+    def fake_agent(self, result: dict):
+        calls = []
+
+        def _run_agent(mode, prompt, log_path):
+            calls.append((mode, prompt))
+            return result, META
+        return mock.patch.object(review, "run_agent", _run_agent), calls
+
+    def test_write_atomic_leaves_no_temp_files(self):
+        target = self.repo.path / "x.json"
+        review.write_atomic(target, "{}")
+        review.write_atomic(target, '{"a": 1}')
+        self.assertEqual(json.loads(target.read_text()), {"a": 1})
+        self.assertEqual([p.name for p in self.repo.path.glob("x.json*")], ["x.json"])
+
+    def test_capped_diff_excludes_locks_and_puts_code_first(self):
+        head = self.repo.commit({"docs/a.md": "doc\n", "poetry.lock": "lock\n", "z.py": "code\n"})
+        diff, skipped = review.capped_diff(self.base, head, 10_000)
+        self.assertNotIn("poetry.lock", diff)
+        self.assertLess(diff.index("z.py"), diff.index("docs/a.md"))
+        self.assertEqual(skipped, [])
+        _, skipped = review.capped_diff(self.base, head, 1)
+        self.assertEqual(set(skipped), {"z.py", "docs/a.md"})
+
+    def test_all_triaged_trivial_handles_missing_and_corrupt_cache(self):
+        sha = self.repo.commit({"docs/a.md": "x\n"})
+        self.assertFalse(review.all_triaged_trivial([sha]))
+        review.cache_path(sha).write_text('{"decision": "mer', encoding="utf-8")
+        self.assertFalse(review.all_triaged_trivial([sha]))
+        review.cache_path(sha).write_text('{"decision": "merge"}', encoding="utf-8")
+        self.assertTrue(review.all_triaged_trivial([sha]))
+
+    def test_post_commit_triages_the_given_sha_not_head(self):
+        first = self.repo.commit({"docs/a.md": "x\n"}, "docs")
+        self.repo.commit({"app.py": "print(2)\n"}, "code")  # HEAD moved on
+        quiet(review.hook_post_commit, first)
+        cached = json.loads(review.cache_path(first).read_text(encoding="utf-8"))
+        self.assertEqual(cached["decision"], "merge")  # decided by rules, no model call
+
+    def test_triage_without_rule_calls_agent_and_caches(self):
+        head = self.repo.commit({"app.py": "print(3)\n"})
+        patcher, calls = self.fake_agent(review.triage_result("deep-review", "medium", "logic change"))
+        with patcher:
+            summary, out = quiet(review.run_review, "post-commit", self.base, head, "triage")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("TRIAGE: decision=deep-review", out)
+        self.assertEqual(json.loads(review.cache_path(head).read_text(encoding="utf-8"))["decision"], "deep-review")
+
+    def test_deep_review_is_cached_per_range(self):
+        head = self.repo.commit({"app.py": "print(4)\n"})
+        patcher, calls = self.fake_agent(deep_result(finding("major")))
+        with patcher:
+            first, _ = quiet(review.run_review, "pre-push", self.base, head, "deep")
+            second, out = quiet(review.run_review, "pre-push", self.base, head, "deep")
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(first, second)
+            self.assertIn("verdict=changes-requested", out)
+            with mock.patch.dict(os.environ, {"FORCE_REVIEW": "1"}):
+                quiet(review.run_review, "pre-push", self.base, head, "deep")
+            self.assertEqual(len(calls), 2)
+
+    def pre_push(self, head: str, result: dict, **env) -> tuple[int, int]:
+        patcher, calls = self.fake_agent(result)
+        stdin = io.StringIO(f"refs/heads/main {head} refs/heads/main {self.base}\n")
+        with patcher, mock.patch.object(sys, "stdin", stdin), mock.patch.dict(os.environ, env):
+            code, _ = quiet(review.hook_pre_push, "origin")
+        return code, len(calls)
+
+    def test_pre_push_blocks_critical_by_default(self):
+        head = self.repo.commit({"app.py": "print(5)\n"})
+        self.assertEqual(self.pre_push(head, deep_result(finding("critical"))), (1, 1))
+
+    def test_pre_push_block_can_be_disabled(self):
+        head = self.repo.commit({"app.py": "print(6)\n"})
+        self.assertEqual(self.pre_push(head, deep_result(finding("critical")), REVIEW_BLOCK="0")[0], 0)
+
+    def test_pre_push_does_not_block_major(self):
+        head = self.repo.commit({"app.py": "print(7)\n"})
+        self.assertEqual(self.pre_push(head, deep_result(finding("major")))[0], 0)
+
+    def test_pre_push_skips_when_all_commits_trivial(self):
+        head = self.repo.commit({"docs/a.md": "x\n"})
+        quiet(review.hook_post_commit, head)
+        self.assertEqual(self.pre_push(head, deep_result(finding("critical"))), (0, 0))
+
+    def test_pre_push_ignores_branch_deletion(self):
+        stdin = io.StringIO(f"(delete) {review.ZERO_SHA} refs/heads/old {self.base}\n")
+        patcher, calls = self.fake_agent(deep_result())
+        with patcher, mock.patch.object(sys, "stdin", stdin):
+            code, _ = quiet(review.hook_pre_push, "origin")
+        self.assertEqual((code, len(calls)), (0, 0))
+
+    def test_hook_never_fails_on_internal_errors(self):
+        with mock.patch.object(review, "hook_post_commit", side_effect=ValueError("boom")):
+            code, _ = quiet(review.main, ["hook", "post-commit", self.base])
+        self.assertEqual(code, 0)
+        with mock.patch.object(review, "run_review", side_effect=KeyError("boom")):
+            code, _ = quiet(review.main, ["run", "manual", self.base, self.base])
+        self.assertEqual(code, 2)
+
+
+class RunAgentParsing(unittest.TestCase):
+    """run_agent with a fake CLI: structured_output, text fallback, and errors."""
+
+    def fake_cli(self, payload: dict) -> list[str]:
+        script = Path(self.tmp.name) / "fake_claude.py"
+        script.write_text(textwrap.dedent(f"""
+            import sys, json
+            sys.stdin.read()
+            print(json.dumps({payload!r}))
+        """), encoding="utf-8")
+        return [sys.executable, str(script)]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.log = Path(self.tmp.name) / "run.log"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def call(self, payload: dict):
+        with mock.patch.object(review, "find_claude", return_value=self.fake_cli(payload)):
+            return review.run_agent("triage", "prompt", self.log)
+
+    def test_structured_output(self):
+        so = review.triage_result("merge", "low", "ok")
+        result, meta = self.call({"is_error": False, "structured_output": so, "total_cost_usd": 0.01,
+                                  "usage": {"input_tokens": 3, "output_tokens": 4}})
+        self.assertEqual(result, so)
+        self.assertEqual((meta["cost"], meta["tokens_out"]), (0.01, 4))
+
+    def test_text_fallback(self):
+        so = review.triage_result("merge", "low", "ok")
+        result, _ = self.call({"is_error": False, "result": "```json\n" + json.dumps(so) + "\n```"})
+        self.assertEqual(result, so)
+
+    def test_error_and_missing_fields_raise(self):
+        with self.assertRaises(RuntimeError):
+            self.call({"is_error": True, "subtype": "error_max_turns"})
+        with self.assertRaises(RuntimeError):
+            self.call({"is_error": False, "structured_output": {"decision": "merge"}})
+
+
+if __name__ == "__main__":
+    unittest.main()

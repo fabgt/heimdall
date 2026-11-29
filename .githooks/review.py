@@ -14,10 +14,11 @@ Usage:
   review.py hook pre-push <remote>                             deep review of what is pushed (stdin from git)
 
 Environment:
-  SKIP_REVIEW=1     skip everything           REVIEW_BLOCK=1   critical findings block the push
+  SKIP_REVIEW=1     skip everything           REVIEW_BLOCK=0   don't block the push on critical findings
   FORCE_REVIEW=1    no rule/cache shortcuts   CLAUDE_BIN=path  Claude Code CLI to use
   TRIAGE_MODEL      default sonnet            REVIEW_MODEL     default opus
   ALLOW_FABLE=1     permit a fable model (otherwise replaced by opus)
+  REVIEW_DEBUG=1    print a traceback when the reviewer itself fails (hooks still let git continue)
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ import shutil
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ZERO_SHA = "0" * 40
@@ -53,12 +54,15 @@ DIFF_EXCLUDES = [
     ":(exclude,glob)**/*.min.css",
 ]
 
-# Rule-based triage: a small docs-only change is merged without a model call,
-# unless it touches the specification or agent/automation instructions.
-DOC_SUFFIXES = {".md", ".txt", ".rst"}
-DOC_NAMES = {"LICENSE"}
-SENSITIVE_FILES = {"README.md", "AGENTS.md", "CLAUDE.md"}  # root README.md is the specification
-SENSITIVE_PREFIXES = (".claude/", ".githooks/", "agentic-factory/templates/", "schemas/", "deploy/")
+# Rule-based triage: a small change is merged without a model call only when EVERY file
+# is on this allowlist of plain documentation: .md/.rst under docs/, plus service READMEs
+# (services/<name>/README.md). Everything else goes to the model, notably *.txt (e.g.
+# requirements.txt), agent instructions at any depth, .github/, and the root README.md
+# (the specification).
+TRIVIAL_DOC_SUFFIXES = {".md", ".rst"}
+TRIVIAL_DOC_DIRS = ("docs/",)
+AGENT_INSTRUCTION_NAMES = {"AGENTS.md", "CLAUDE.md"}
+NEVER_TRIVIAL_PREFIXES = (".github/", ".claude/", ".githooks/")
 TRIVIAL_MAX_LINES = 40
 
 _STR_LIST = {"type": "array", "items": {"type": "string"}}
@@ -155,11 +159,21 @@ def changed_files(base: str, head: str) -> list[dict]:
     return files
 
 
-def is_doc(path: str) -> bool:
-    if path in SENSITIVE_FILES or path.startswith(SENSITIVE_PREFIXES):
+def is_trivial_doc(path: str) -> bool:
+    """True only for allowlisted documentation that may be merged by rule (see above)."""
+    p = PurePosixPath(path)
+    if p.name in AGENT_INSTRUCTION_NAMES or path.startswith(NEVER_TRIVIAL_PREFIXES):
         return False
-    p = Path(path)
-    return p.suffix.lower() in DOC_SUFFIXES or p.name in DOC_NAMES
+    if p.suffix.lower() not in TRIVIAL_DOC_SUFFIXES:
+        return False
+    if path.startswith(TRIVIAL_DOC_DIRS):
+        return True
+    return len(p.parts) == 3 and p.parts[0] == "services" and p.name == "README.md"
+
+
+def looks_like_doc(path: str) -> bool:
+    """Prose files: only used to put them after code when the diff is size-capped."""
+    return PurePosixPath(path).suffix.lower() in {".md", ".rst"}
 
 
 def capped_diff(base: str, head: str, max_bytes: int) -> tuple[str, list[str]]:
@@ -171,7 +185,7 @@ def capped_diff(base: str, head: str, max_bytes: int) -> tuple[str, list[str]]:
         m = re.match(r"diff --git a/(.*?) b/", chunk)
         return m.group(1) if m else ""
 
-    chunks.sort(key=lambda c: is_doc(path_of(c)))  # stable: code before docs
+    chunks.sort(key=lambda c: looks_like_doc(path_of(c)))  # stable: code before docs
     kept, skipped, size = [], [], 0
     for chunk in chunks:
         if size + len(chunk.encode()) <= max_bytes:
@@ -312,6 +326,10 @@ def reviews_dir() -> Path:
     return d
 
 
+def deep_cache_path(base: str, head: str) -> Path:
+    return reviews_dir() / "cache" / f"deep-{base[:12]}-{head[:12]}.json"
+
+
 def cache_path(head: str) -> Path:
     return reviews_dir() / "cache" / f"{git('rev-parse', head).strip()}.json"
 
@@ -341,33 +359,106 @@ def run_review(event: str, base: str, head: str, mode: str) -> dict | None:
                 return None
         deep_base = "-" if base_full == "-" else base_full[:7]
         ctx["deep_command"] = f"sh .githooks/review.sh manual {deep_base} {head_full[:7]}"
-        report.write_text(render_triage(ctx, result, meta), encoding="utf-8")
+        write_atomic(report, render_triage(ctx, result, meta))
         summary = {"kind": "TRIAGE", "decision": result["decision"], "risk": result["risk"],
                    "questions": len(result["questions"]), "cost": meta["cost"], "report": rel(report)}
         if base_full == parent_of(head_full) or (base_full == "-" and parent_of(head_full) == "-"):
-            cache_path(head_full).write_text(json.dumps({**summary, "reason": result["reason"],
-                                                         "source": meta["model"]}), encoding="utf-8")
+            write_atomic(cache_path(head_full), json.dumps({**summary, "reason": result["reason"],
+                                                            "source": meta["model"]}))
     else:
+        cached = deep_cache_path(base_full, head_full)
+        if os.environ.get("FORCE_REVIEW") != "1" and cached.exists():
+            try:
+                summary = json.loads(cached.read_text(encoding="utf-8"))
+                if (rdir.parent / summary["report"]).exists():
+                    print(format_summary(summary))
+                    log(f"review: same range already reviewed; reusing {summary['report']} (FORCE_REVIEW=1 to redo)")
+                    return summary
+            except (OSError, ValueError, KeyError, TypeError):
+                pass  # corrupt cache entry: review again
         log(f"review: deep review of {ctx['range']} with {pick_model(mode, warn=True)} (a few minutes) ...")
         result, meta = call_agent(mode, event, base_full, head_full, commits, files, rdir / "logs" / f"{name}.log")
         if result is None:
             return None
         counts = {s: sum(1 for f in result["findings"] if f["severity"] == s) for s in SEVERITIES}
         verdict = "blocking" if counts["critical"] else "changes-requested" if counts["major"] else "ok"
-        report.write_text(render_deep(ctx, result, meta, counts, verdict), encoding="utf-8")
+        write_atomic(report, render_deep(ctx, result, meta, counts, verdict))
         summary = {"kind": "REVIEW", "verdict": verdict, **counts, "questions": len(result["questions"]),
                    "cost": meta["cost"], "report": rel(report)}
+        write_atomic(deep_cache_path(base_full, head_full), json.dumps(summary))
 
-    shutil.copyfile(report, rdir / "latest.html")
+    write_atomic(rdir / "latest.html", report.read_text(encoding="utf-8"))
     print(format_summary(summary))
     log(f"review: report at {rel(report)} (also .reviews/latest.html)")
     return summary
 
 
+def _text(value: object) -> str:
+    return "" if value is None else str(value)
+
+
+def _texts(value: object) -> list[str]:
+    if isinstance(value, (list, tuple)):
+        return [_text(v) for v in value if v is not None]
+    return [_text(value)] if value else []
+
+
+def _int(value: object) -> int:
+    try:
+        return max(int(value), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def normalize_triage(r: dict) -> dict:
+    """Coerce model output to the triage shape. Unknown values fall back to the safe choice."""
+    decision = _text(r.get("decision")).strip().lower()
+    risk = _text(r.get("risk")).strip().lower()
+    return {
+        "decision": decision if decision in ("merge", "deep-review") else "deep-review",
+        "risk": risk if risk in ("low", "medium", "high") else "medium",
+        "reason": _text(r.get("reason")) or "No reason given.",
+        **{k: _texts(r.get(k)) for k in ("changes", "risk_areas", "spotted", "questions")},
+    }
+
+
+def normalize_deep(r: dict) -> dict:
+    """Coerce model output to the deep-review shape before verdicts and rendering."""
+    questions = _texts(r.get("questions"))
+    findings = []
+    for f in r.get("findings") or []:
+        if not isinstance(f, dict):
+            continue
+        severity = _text(f.get("severity")).strip().lower()
+        if severity == "question":  # some models file questions as findings
+            questions.append(_text(f.get("title")) or _text(f.get("problem")))
+            continue
+        findings.append({
+            "severity": severity if severity in SEVERITIES else "minor",
+            "line": _int(f.get("line")),
+            **{k: _text(f.get(k)) for k in ("category", "file", "title", "code", "problem", "suggestion", "requirement")},
+        })
+    return {
+        "summary": _text(r.get("summary")),
+        "findings": findings,
+        "positives": _texts(r.get("positives")),
+        "not_checked": _texts(r.get("not_checked")),
+        "questions": questions,
+    }
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write via a temp file + os.replace, so readers never see a half-written file."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def call_agent(mode, event, base, head, commits, files, log_path):
     prompt = build_prompt(mode, event, base, head, commits, files)
     try:
-        return run_agent(mode, prompt, log_path)
+        result, meta = run_agent(mode, prompt, log_path)
+        return (normalize_triage(result) if mode == "triage" else normalize_deep(result)), meta
     except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
         log(f"review: failed: {exc}")
         return None, None
@@ -377,9 +468,9 @@ def rule_triage(files: list[dict]) -> dict | None:
     if not files:
         return triage_result("merge", "low", "Empty change: nothing to review.")
     total = sum(f["added"] + f["deleted"] for f in files)
-    if total <= TRIVIAL_MAX_LINES and all(is_doc(f["path"]) and not f["binary"] for f in files):
-        return triage_result("merge", "low", f"Documentation-only change ({total} lines) that touches neither "
-                                             "the specification nor agent/automation files.")
+    if total <= TRIVIAL_MAX_LINES and all(is_trivial_doc(f["path"]) and not f["binary"] for f in files):
+        return triage_result("merge", "low", f"Small change ({total} lines) to allowlisted documentation only "
+                                             "(docs/ or service READMEs).")
     return None
 
 
@@ -407,8 +498,9 @@ def log(msg: str) -> None:
 
 # ------------------------------------------------------------------------- hooks
 
-def hook_post_commit() -> int:
-    head = git("rev-parse", "HEAD").strip()
+def hook_post_commit(sha: str | None) -> int:
+    # The hook passes the SHA it saw: HEAD may have moved by the time this background job runs.
+    head = git("rev-parse", sha or "HEAD").strip()
     run_review("post-commit", parent_of(head), head, "triage")
     return 0
 
@@ -436,9 +528,9 @@ def hook_pre_push(remote: str) -> int:
                 "(FORCE_REVIEW=1 to run it).")
             continue
         summary = run_review("pre-push", base, local_sha, "deep")
-        if summary and os.environ.get("REVIEW_BLOCK") == "1" and summary["verdict"] == "blocking":
+        if summary and os.environ.get("REVIEW_BLOCK", "1") != "0" and summary["verdict"] == "blocking":
             log(f"review: push blocked: critical findings in {local_ref.removeprefix('refs/heads/')}. "
-                "See .reviews/latest.html (push anyway with SKIP_REVIEW=1).")
+                "Fix them, or push anyway with REVIEW_BLOCK=0. See .reviews/latest.html")
             blocked = True
     return 1 if blocked else 0
 
@@ -446,7 +538,11 @@ def hook_pre_push(remote: str) -> int:
 def all_triaged_trivial(shas: list[str]) -> bool:
     for sha in shas:
         p = reviews_dir() / "cache" / f"{sha}.json"
-        if not p.exists() or json.loads(p.read_text(encoding="utf-8")).get("decision") != "merge":
+        try:
+            decision = json.loads(p.read_text(encoding="utf-8")).get("decision")
+        except (OSError, ValueError, AttributeError):  # missing, unreadable or corrupt: not proven trivial
+            return False
+        if decision != "merge":
             return False
     return True
 
@@ -574,7 +670,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--mode", choices=sorted(MODES), default="deep")
     hook = sub.add_parser("hook")
     hook.add_argument("name", choices=["post-commit", "pre-push"])
-    hook.add_argument("remote", nargs="?", default="origin")
+    hook.add_argument("arg", nargs="?", help="post-commit: commit SHA; pre-push: remote name")
     args = parser.parse_args(argv)
 
     os.chdir(git("rev-parse", "--show-toplevel").strip())
@@ -582,10 +678,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "run":
             return 0 if run_review(args.event, args.base, args.head, args.mode) else 2
         if args.name == "post-commit":
-            return hook_post_commit()
-        return hook_pre_push(args.remote)
-    except RuntimeError as exc:  # never break a commit or push because of the reviewer itself
-        log(f"review: error: {exc}")
+            return hook_post_commit(args.arg)
+        return hook_pre_push(args.arg or "origin")
+    except Exception as exc:  # noqa: BLE001 - never break a commit or push because of the reviewer itself
+        log(f"review: error ({type(exc).__name__}): {exc}")
+        if os.environ.get("REVIEW_DEBUG") == "1":
+            import traceback
+            traceback.print_exc()
         return 0 if args.cmd == "hook" else 2
 
 

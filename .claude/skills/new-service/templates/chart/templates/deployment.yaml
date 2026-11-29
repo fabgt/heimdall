@@ -1,12 +1,25 @@
+{{- /* Guards: refuse to render settings that break zero-downtime updates. */ -}}
+{{- $minReplicas := ternary .Values.autoscaling.minReplicas .Values.replicaCount .Values.autoscaling.enabled | int -}}
+{{- if lt $minReplicas 2 -}}
+{{- fail "UPD-02: at least 2 replicas are required (replicaCount / autoscaling.minReplicas)" -}}
+{{- end -}}
+{{- if ge (add .Values.preStopSleepSeconds .Values.gracefulShutdownSeconds | int) (.Values.terminationGracePeriodSeconds | int) -}}
+{{- fail "UPD-04: preStopSleepSeconds + gracefulShutdownSeconds must be < terminationGracePeriodSeconds" -}}
+{{- end -}}
+{{- $fullname := include "__SERVICE_NAME__.fullname" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "__SERVICE_NAME__.fullname" . }}
+  name: {{ $fullname }}
   labels:
     {{- include "__SERVICE_NAME__.labels" . | nindent 4 }}
 spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- else if not (lookup "apps/v1" "Deployment" .Release.Namespace $fullname) }}
+  # First install with autoscaling: start at minReplicas instead of the API default of 1.
+  # Later upgrades omit replicas so they don't fight the HPA.
+  replicas: {{ .Values.autoscaling.minReplicas }}
   {{- end }}
   revisionHistoryLimit: 5
   strategy:
@@ -27,6 +40,7 @@ spec:
         prometheus.io/path: /metrics/
     spec:
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      automountServiceAccountToken: false   # the service doesn't call the Kubernetes API
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -51,6 +65,8 @@ spec:
               value: {{ .Values.image.tag | default .Chart.AppVersion | quote }}
             - name: LOG_LEVEL
               value: {{ .Values.logLevel | quote }}
+            - name: GRACEFUL_SHUTDOWN_SECONDS
+              value: {{ .Values.gracefulShutdownSeconds | quote }}
             {{- with .Values.otelEndpoint }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ . | quote }}

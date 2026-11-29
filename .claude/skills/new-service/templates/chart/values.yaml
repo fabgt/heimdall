@@ -19,10 +19,11 @@ podDisruptionBudget: # UPD-02
 service:
   port: 8080
 
-# Shutdown timing (UPD-04): preStopSleepSeconds + uvicorn graceful timeout (20 s)
-# must stay below terminationGracePeriodSeconds.
+# Shutdown timing (UPD-04): preStopSleepSeconds + gracefulShutdownSeconds must stay
+# below terminationGracePeriodSeconds. The chart refuses to render otherwise.
 terminationGracePeriodSeconds: 30
 preStopSleepSeconds: 5
+gracefulShutdownSeconds: 20   # time uvicorn gives in-flight requests after SIGTERM
 
 resources:
   requests:

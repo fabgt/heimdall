@@ -78,7 +78,7 @@ These files standardize work across tools (Claude Code, GitHub Copilot in VS Cod
 
 Reviews run in three steps, cheapest first. All the plumbing is in [`.githooks/review.py`](../.githooks/review.py) (Python stdlib), following the [defaults for every agent](../AGENTS.md#defaults-for-every-agent):
 
-1. **Rules (no model, free).** A small docs-only commit that doesn't touch the specification or agent/automation files is "OK to merge" immediately.
+1. **Rules (no model, free).** A commit of at most 40 changed lines is "OK to merge" immediately, but only when *every* file is allowlisted documentation: `.md`/`.rst` under `docs/`, or a service README (`services/<name>/README.md`). Everything else goes to the model. That includes `*.txt` (e.g. `requirements.txt`), `AGENTS.md`/`CLAUDE.md` at any depth, `.github/`, and the root `README.md` (the specification).
 2. **Triage ([`commit-triage`](../.claude/agents/commit-triage.md), Sonnet, low effort, about 10 s, around $0.10).** Its answer is **"Trivial: OK to merge"** or **"Deeper review recommended"**, with the reason and the exact command for the deep review.
 3. **Deep review ([`code-reviewer`](../.claude/agents/code-reviewer.md), Opus, a few minutes).** Covers correctness, security/GDPR, compliance with the specification's requirement IDs, Kubernetes/rollout safety, tests, maintainability and performance. Findings are rated `critical`, `major`, `minor` or `nit`.
 
@@ -87,7 +87,7 @@ Both agents are read-only and return JSON validated by a schema. The script deri
 | When | What happens | Blocking? |
 |---|---|---|
 | After each local commit (`post-commit`) | Rules, else triage of the new commit, in the background. Result cached per commit. | No. Committing stays instant. |
-| Before each push (`pre-push`) | Deep review of all commits not yet on the remote. **Skipped** when every one of them was triaged "OK to merge". | No by default. With `REVIEW_BLOCK=1`, a critical finding blocks the push. |
+| Before each push (`pre-push`) | Deep review of all commits not yet on the remote. **Skipped** when every one of them was triaged "OK to merge". The result is cached per range, so retrying a failed push doesn't pay for a second review. | **Yes, on a critical finding.** Fix it, or push anyway with `REVIEW_BLOCK=0`. Major and minor findings never block. Problems with the reviewer itself (no CLI, errors) never block either. |
 | On demand | `sh .githooks/review.sh manual <base> <head> [deep\|triage]` | No |
 
 Reports go to `.reviews/` (gitignored, never committed). The latest one is always `.reviews/latest.html`.
@@ -106,11 +106,12 @@ The hooks need Python 3.9+ and the Claude Code CLI: `claude` on the PATH, the bi
 |---|---|
 | `SKIP_REVIEW=1` | Skip any review. |
 | `FORCE_REVIEW=1` | Ignore the rule and cache shortcuts. |
-| `REVIEW_BLOCK=1` | Critical findings block the push. |
+| `REVIEW_BLOCK=0` | Don't block the push on critical findings (deliberate override). |
 | `TRIAGE_MODEL` / `REVIEW_MODEL` | Model overrides (defaults `sonnet` / `opus`). |
 | `ALLOW_FABLE=1` | Permit a Fable model. Without it, Fable is replaced by Opus. |
+| `REVIEW_DEBUG=1` | Print a traceback when the reviewer itself fails. Hooks always let the commit or push continue. |
 
-To change *what* is checked, edit the agent definitions. To change the rules, diff limits, models or the report layout, edit `review.py`.
+To change *what* is checked, edit the agent definitions. To change the rules, diff limits, models or the report layout, edit `review.py`, and run its tests: `python -m unittest discover -s .githooks/tests`.
 
 ---
 

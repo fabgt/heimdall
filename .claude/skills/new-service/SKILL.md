@@ -83,11 +83,12 @@ Before scaffolding, state these and wait for approval:
 The work is done only when all of these pass. Run every command that the local tools allow. For any you cannot run, say so explicitly in the report. Never claim it passed.
 
 - [ ] `pytest` passes in `services/<name>`.
+- [ ] If you changed `scaffold.py` or the templates: `python -m unittest discover -s .claude/skills/new-service/tests` passes.
 - [ ] `helm lint deploy/helm/<name>` passes.
 - [ ] `helm template t deploy/helm/<name> | kubectl apply --dry-run=client -f -` passes.
 - [ ] `docker build -t heimdall/<name>:dev services/<name>` succeeds, and the container answers `GET /readyz` with 200.
 - [ ] Rendered manifests still contain: `maxUnavailable: 0`, `minReplicas`/`replicas` ≥ 2, readiness + liveness + startup probes, `preStop`, a PodDisruptionBudget, `runAsNonRoot: true`.
-- [ ] `preStopSleepSeconds` + uvicorn `--timeout-graceful-shutdown` < `terminationGracePeriodSeconds`.
+- [ ] `preStopSleepSeconds` + `gracefulShutdownSeconds` < `terminationGracePeriodSeconds`, and replicas ≥ 2. The chart `fail`s at render time otherwise, so `helm lint` catches it.
 - [ ] No secrets or real customer data in the new files.
 - [ ] (When a local cluster exists) a rolling update of the service completes with no failed requests.
 
@@ -98,8 +99,9 @@ The work is done only when all of these pass. Run every command that the local t
 | `scaffold.py` refuses: "already exists" | Name taken or previous partial run | Stop and ask. Never delete existing folders on your own. |
 | `ModuleNotFoundError: <package>` in tests | Package not installed in the venv | `pip install -e ".[dev]"` from `services/<name>` |
 | Pods restart in a loop | Liveness probe fails, or startup is too slow | Check logs. Keep `/healthz` trivial. Raise `startupProbe.failureThreshold`, not liveness timeouts. |
+| `helm lint` fails with `UPD-02`/`UPD-04` | Replicas below 2, or shutdown timings don't add up | Fix the values; the guards in `deployment.yaml` are intentional. |
 | Pods never ready | `/readyz` 503 because a dependency is unreachable | Check config and Secrets. Don't fake readiness. |
-| Errors (502/connection reset) during rollout | Shutdown order wrong | Check the `preStop` sleep and graceful timeout, and that the container runs uvicorn as PID 1 (exec-form `CMD`). |
+| Errors (502/connection reset) during rollout | Shutdown order wrong | Check the `preStop` sleep and graceful timeout, and that the container runs `python -m <package>` as PID 1 (exec-form `CMD`). |
 | `helm lint` template name collision in umbrella chart | Helper not prefixed with the chart name | Keep the `<name>.` prefix in `_helpers.tpl`. |
 
 ## Stop and ask a human when

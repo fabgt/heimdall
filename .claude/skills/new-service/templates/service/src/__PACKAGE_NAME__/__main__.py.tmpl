@@ -1,0 +1,27 @@
+"""Container entry point: `python -m __PACKAGE_NAME__`.
+
+Runs uvicorn in-process (PID 1, receives SIGTERM directly, UPD-04) with:
+  * the graceful-shutdown timeout from GRACEFUL_SHUTDOWN_SECONDS, rendered by the Helm chart
+    so it stays consistent with preStop and terminationGracePeriodSeconds;
+  * log_config=None, so uvicorn adds no handlers of its own and its logs (including
+    "Exception in ASGI application" tracebacks) go through the JSON root handler (OBS-01).
+"""
+
+import os
+
+import uvicorn
+
+
+def main() -> None:
+    uvicorn.run(
+        "__PACKAGE_NAME__.main:app",
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "8080")),
+        timeout_graceful_shutdown=int(os.getenv("GRACEFUL_SHUTDOWN_SECONDS", "20")),
+        log_config=None,
+        access_log=False,
+    )
+
+
+if __name__ == "__main__":
+    main()

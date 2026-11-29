@@ -12,6 +12,7 @@ for marker in rebase-merge rebase-apply sequencer MERGE_HEAD; do
   [ -e "$git_dir/$marker" ] && exit 0
 done
 
-nohup sh "$(dirname "$0")/review.sh" hook post-commit >/dev/null 2>&1 &
-echo "review: quick triage of $(git rev-parse --short HEAD) started in the background -> .reviews/latest.html"
+sha=$(git rev-parse HEAD)   # resolve now: HEAD may move before the background job starts
+nohup sh "$(dirname "$0")/review.sh" hook post-commit "$sha" >/dev/null 2>&1 &
+echo "review: quick triage of $(git rev-parse --short "$sha") started in the background -> .reviews/latest.html"
 exit 0

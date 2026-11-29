@@ -44,8 +44,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if not NAME_RE.match(args.name) or len(args.name) > 40:
         parser.error("name must be lowercase-kebab-case, start with a letter, max 40 chars")
-    if any(c in args.description for c in '"\\\n\r'):
-        parser.error("description must be a single line without quotes or backslashes")
+    if not args.description.strip() or any(c in args.description for c in '"\\\n\r'):
+        parser.error("description must be a non-empty single line without quotes or backslashes")
 
     values = {
         "__SERVICE_NAME__": args.name,

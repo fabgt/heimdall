@@ -31,7 +31,7 @@ TODO: update once the first services exist.
 | Task | Command |
 |---|---|
 | Set up dev environment | TODO |
-| Run all tests | TODO |
+| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests` and `python -m unittest discover -s .claude/skills/new-service/tests` |
 | Test one service | TODO |
 | Lint / format / type check | TODO |
 | Build a service image | TODO |
@@ -102,7 +102,7 @@ Prices are the published API rates as of 2026-11. With a subscription the same r
 3. **Pilot:** apply the change to one small case first (one service, one schema, one sample) and check it.
 4. **Expand and validate:** finish the work, run the tests and checks listed above, and report the results honestly, including failures.
 5. **Look for a skill first:** if `.claude/skills/` has one for the task, follow it.
-6. **After committing:** each commit is triaged (rules, else `commit-triage` on Sonnet) as "OK to merge" or "deeper review recommended". The `code-reviewer` agent (Opus) reviews before each push, unless all commits were triaged trivial. Read `.reviews/latest.html`, answer its questions, and address `critical` and `major` findings before pushing. Never commit `.reviews/`.
+6. **After committing:** each commit is triaged (rules, else `commit-triage` on Sonnet) as "OK to merge" or "deeper review recommended". The `code-reviewer` agent (Opus) reviews before each push, unless all commits were triaged trivial. **A critical finding blocks the push.** Fix it, or override deliberately with `REVIEW_BLOCK=0`. Read `.reviews/latest.html`, answer its questions, and address `major` findings before merging. Never commit `.reviews/`.
 
 ## Stop and ask a human when
 
