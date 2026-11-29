@@ -63,7 +63,7 @@ TODO: update once the first services exist.
 - Deployment is GitOps with **Argo CD**, which renders charts with `helm template`. Charts must not depend on the live cluster (no `lookup`). With an HPA, never render `replicas`.
 - Every deployable service needs readiness/liveness probes, graceful `SIGTERM` handling, ≥ 2 replicas and a PodDisruptionBudget (`UPD-02`–`UPD-04`).
 - Never commit secrets, credentials, or real customer data (images, tracks, floor plans).
-- Agents never act on live infrastructure. `.claude/settings.json` denies mutating `kubectl`, `helm`, `argocd` and `terraform` commands (Bash and PowerShell), and closing board tasks `--as human`. Changes reach clusters only through git and Argo CD. Don't weaken these rules without a human decision.
+- Agents never act on live infrastructure. `.claude/settings.json` denies mutating `kubectl`, `helm`, `argocd` and `terraform` commands (Bash and PowerShell), closing board tasks `--as human`, and editing task files (`docs/tasks/T-*.md`) directly. Changes reach clusters only through git and Argo CD. Don't weaken these rules without a human decision.
 - Significant technology or design choices get an ADR in `docs/adr/`.
 
 ## Defaults for every agent

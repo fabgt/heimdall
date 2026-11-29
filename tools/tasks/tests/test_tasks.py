@@ -267,6 +267,7 @@ class TaskBoardTests(unittest.TestCase):
         # that sets --as and mentions "human" later is denied too. Rare, since --as only matters for done.
         also_denied = [
             "python tools/tasks/tasks.py set T-0001 --as senior-tester --status done --owner human",
+            'git commit -m "tasks.py: deny --as human to agents"',  # rephrase, or use git commit -F <file>
         ]
         allowed = [
             "python tools/tasks/tasks.py set T-0001 --status done --as senior-tester",
@@ -281,6 +282,36 @@ class TaskBoardTests(unittest.TestCase):
             for command in allowed:
                 with self.subTest(tool=tool, command=command):
                     self.assertFalse(denied(tool, command))
+
+    def test_agents_cannot_edit_task_files_directly(self):
+        deny = json.loads((REPO / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+        self.assertIn("Edit(docs/tasks/T-*.md)", deny)  # covers Write too; README.md stays editable
+
+    def test_new_fills_the_body(self):
+        path = self.root / self.new("Bus", "infra-architect", "--context", "See brief 0001.",
+                                    "--criteria", "Retains 24 h of events (TWN-RT-09)",
+                                    "--criteria", "Survives one node loss", "--notes", "Use NATS.")
+        body = tasks.parse(path).body
+        self.assertIn("## Context\n\nSee brief 0001.\n\n## Acceptance criteria", body)
+        self.assertIn("- [ ] Retains 24 h of events (TWN-RT-09)\n- [ ] Survives one node loss\n", body)
+        self.assertIn("Use NATS.", body)
+        self.assertNotIn("<Why this task exists", body)
+        self.assertNotIn("<Observable", body)
+        self.assertIn("<Filled in by the owner", body)  # untouched sections keep their placeholder
+
+    def test_note_replaces_the_placeholder_then_appends(self):
+        path = self.root / self.new("Ingest")
+        self.run_cmd("note", "T-0001", "--section", "result", "--text", "Added endpoint; tests pass.")
+        self.run_cmd("note", "T-0001", "--section", "result", "--text", "Commit abc123.")
+        self.run_cmd("note", "T-0001", "--section", "criteria", "--text", "p95 <= 500 ms\n- [ ] no data loss")
+        body = tasks.parse(path).body
+        self.assertTrue(body.endswith("## Result\n\nAdded endpoint; tests pass.\nCommit abc123.\n"), body)
+        self.assertIn("- [ ] p95 <= 500 ms\n- [ ] no data loss\n\n## Notes", body)
+        for text in ("## Fake section", "x\n---\nstatus: done", "   "):
+            with self.subTest(text=text), self.assertRaises(SystemExit):
+                self.run_cmd("note", "T-0001", "--section", "notes", "--text", text)
+        self.assertEqual(tasks.find(self.root, "T-0001")["status"], "open")
+        self.assertEqual(tasks.validate(self.root), [])
 
     def test_abbreviated_options_are_rejected(self):
         """`--a human` must not expand to `--as human` and slip past the deny rule."""

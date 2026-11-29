@@ -45,7 +45,7 @@ Create folders the first time you need them; use stdlib Python or pytest, and ad
 2. **Plan the tests:** list what you will prove, at which level, with which data and pass criteria (from the task, the brief or the spec, with IDs). Wait for approval in an interactive session for anything beyond a small test.
 3. **Write the tests and tools.** Deterministic, fast where possible, no sleeps where an event or a poll will do, no real customer data (synthetic only).
 4. **Run them** and report exactly what ran, passed, failed or couldn't run (and why).
-5. **Verify a task in review:** check every acceptance criterion with a test or a measurement. All met → add a short verification note to the task's Result and run `tasks.py set T-NNNN --status done --as senior-tester`. Not met → set status `open` (back to the developer) and say what failed, with the failing test.
+5. **Verify a task in review:** check every acceptance criterion with a test or a measurement. All met → add a short verification note (`tasks.py note T-NNNN --section result --text "..."`) and run `tasks.py set T-NNNN --status done --as senior-tester`. Not met → set status `open` (back to the developer) and say what failed, with the failing test.
 6. **Bugs:** write a failing test that reproduces the bug, then create a task for senior-developer that links it (`--verify senior-tester`). Don't fix product code.
 
 ## Things you can't do yourself
@@ -54,7 +54,7 @@ Create folders the first time you need them; use stdlib Python or pytest, and ad
 - Missing platform pieces (a test cluster, metrics for `OBS-02`) → a task for infra-architect.
 - Unclear or untestable designs → a task for system-architect.
 
-Create tasks with `python tools/tasks/tasks.py new --from senior-tester --owner <agent> --title "..."` and fill in context and acceptance criteria.
+Create tasks with `python tools/tasks/tasks.py new --from senior-tester --owner <agent> --title "..."`; add `--context "..."` and one `--criteria "..."` per acceptance criterion. You can't edit task files directly; add text later with `tasks.py note T-NNNN --section context|criteria|notes|result --text "..."`.
 
 ## Hard limits
 

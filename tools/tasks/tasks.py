@@ -12,7 +12,11 @@ Usage:
   python tools/tasks/tasks.py list [--owner NAME] [--status STATUS] [--all]
   python tools/tasks/tasks.py next NAME        # the task NAME should work on now
   python tools/tasks/tasks.py set T-0003 --status review [--owner NAME] [--priority P1] [--depends ...]
+  python tools/tasks/tasks.py note T-0003 --section result --text "Added X; tests pass"
   python tools/tasks/tasks.py check            # validate every task file (exit 1 on errors)
+
+Agents can't edit task files directly (.claude/settings.json denies Edit on docs/tasks/T-*.md): they
+write the body with `new --context/--criteria/--notes` and `note`, and the header with `set`.
 
 Status flow: open -> in-progress -> review -> done. No agent closes its own work: every task has a
 verifier (senior-tester, code-reviewer or human; by default chosen from the owner), and only the
@@ -73,6 +77,36 @@ BODY = """
 
 <Filled in by the owner when done: what changed (files, commits), how it was verified, follow-up tasks created.>
 """
+SECTIONS = {"context": "Context", "criteria": "Acceptance criteria", "notes": "Notes", "result": "Result"}
+
+
+def is_placeholder(text: str) -> bool:
+    s = text.strip()
+    if s.startswith("- [ ] "):
+        s = s[6:].strip()
+    return s.startswith("<") and s.endswith(">") and "\n" not in s
+
+
+def add_to_section(body: str, section: str, text: str) -> str:
+    """Append `text` to a body section, replacing the template placeholder the first time."""
+    heading = f"## {SECTIONS[section]}"
+    m = re.search(rf"^{re.escape(heading)}[ \t]*\n(.*?)(?=^## |\Z)", body, re.S | re.M)
+    if not m:
+        return body.rstrip("\n") + f"\n\n{heading}\n\n{text.strip()}\n"
+    current = m.group(1).strip()
+    content = text.strip() if not current or is_placeholder(current) else f"{current}\n{text.strip()}"
+    trailer = "\n" if m.end() < len(body) else ""
+    return body[:m.start(1)] + f"\n{content}\n{trailer}" + body[m.end():]
+
+
+def body_text(text: str, what: str) -> str:
+    """Body text may span lines, but must not start a new section or close the header."""
+    text = text.replace("\r\n", "\n").strip()
+    if not text:
+        raise SystemExit(f"error: {what} is empty")
+    if re.search(r"^(## |---\s*$)", text, re.M):
+        raise SystemExit(f"error: {what} must not contain '## ' headings or '---' lines")
+    return text
 
 
 @dataclass
@@ -212,6 +246,15 @@ def cmd_new(root: Path, a: argparse.Namespace) -> int:
             "verify": verify, "milestone": (a.milestone or "").strip(),
             "requirements": (a.requirements or "").strip(), "brief": (a.brief or "").strip(),
             "depends": ", ".join(deps)}
+    body = BODY
+    if a.context:
+        body = add_to_section(body, "context", body_text(a.context, "--context"))
+    if a.criteria:
+        items = [body_text(c, "--criteria") for c in a.criteria]
+        body = add_to_section(body, "criteria", "\n".join(f"- [ ] {c}" for c in items))
+    if a.notes:
+        body = add_to_section(body, "notes", body_text(a.notes, "--notes"))
+
     def numbers() -> list[int]:
         return [int(m.group(1)) for p in d.iterdir() if (m := TASK_FILE.match(p.name))]
 
@@ -220,7 +263,7 @@ def cmd_new(root: Path, a: argparse.Namespace) -> int:
             time.sleep(random.uniform(0.01, 0.05))
         number = max(numbers(), default=0) + 1
         task_id = f"T-{number:04d}"
-        task = Task(d / f"{task_id}-{slug(title)}.md", {"id": task_id, **meta}, BODY)
+        task = Task(d / f"{task_id}-{slug(title)}.md", {"id": task_id, **meta}, body)
         try:
             with open(task.path, "xb") as fh:
                 fh.write(render(task))
@@ -391,6 +434,17 @@ def validate(root: Path) -> list[str]:
     return errors
 
 
+def cmd_note(root: Path, a: argparse.Namespace) -> int:
+    t = find(root, a.id)
+    text = body_text(a.text, "--text")
+    if a.section == "criteria":
+        text = "\n".join(line if line.startswith("- [") else f"- [ ] {line}" for line in text.splitlines())
+    t.body = add_to_section(t.body, a.section, text)
+    dump(t)
+    print(f"{a.id}: {SECTIONS[a.section]} updated")
+    return 0
+
+
 def cmd_check(root: Path, a: argparse.Namespace) -> int:
     errors, warnings = validate(root), stalled(root)
     print("\n".join([*errors, *(f"warning: {w}" for w in warnings)]) or f"OK: {len(load_all(root))} tasks")
@@ -415,6 +469,9 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--requirements", help="comma-separated IDs, e.g. TWN-RT-01,UPD-03")
     n.add_argument("--brief", help="path of the design brief or ADR")
     n.add_argument("--depends", help="comma-separated task IDs that must be done first")
+    n.add_argument("--context", help="why the task exists; links to the brief, ADR or failing test")
+    n.add_argument("--criteria", action="append", help="one acceptance criterion (repeat the option)")
+    n.add_argument("--notes", help="constraints and hints")
     ls = sub.add_parser("list", help="list tasks (open ones by default)", allow_abbrev=False)
     ls.add_argument("--owner", choices=OWNERS)
     ls.add_argument("--status", choices=STATUSES)
@@ -433,10 +490,16 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("--brief")
     st.add_argument("--depends", help="replaces the dependency list (comma-separated IDs)")
     st.add_argument("--force", action="store_true", help="human: done without review; anyone: change the verifier")
+    nt = sub.add_parser("note", help="add text to a section of a task's body", allow_abbrev=False)
+    nt.add_argument("id")
+    nt.add_argument("--section", required=True, choices=sorted(SECTIONS))
+    nt.add_argument("--text", required=True)
     sub.add_parser("check", help="validate all task files", allow_abbrev=False)
     a = ap.parse_args(argv)
     root = a.root.resolve()
-    return {"new": cmd_new, "list": cmd_list, "next": cmd_next, "set": cmd_set, "check": cmd_check}[a.cmd](root, a)
+    commands = {"new": cmd_new, "list": cmd_list, "next": cmd_next, "set": cmd_set, "note": cmd_note,
+                "check": cmd_check}
+    return commands[a.cmd](root, a)
 
 
 if __name__ == "__main__":

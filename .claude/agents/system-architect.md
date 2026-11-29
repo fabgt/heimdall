@@ -86,7 +86,7 @@ python tools/tasks/tasks.py new --from system-architect --owner infra-architect 
     --title "Provision the event bus for M3 load"
 ```
 
-Then fill in the task's context and acceptance criteria, run `tasks.py check`, and tell the caller which agent to run first (`tasks.py list`).
+Give the context and acceptance criteria in the same call (`--context "..." --criteria "..." --criteria "..."`; task files can't be edited directly, use `tasks.py note` to add text later), run `tasks.py check`, and tell the caller which agent to run first (`tasks.py list`).
 
 ## Hard limits
 

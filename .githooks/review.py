@@ -399,7 +399,7 @@ def apply_task_verdicts(summary: dict) -> None:
         return
     root = Path(git("rev-parse", "--show-toplevel").strip())
     clean = summary.get("critical", 1) == 0 and summary.get("major", 1) == 0
-    changed = []
+    changed, paths = [], []
     for t in summary["tasks"]:
         ok = clean and t["criteria_met"]
         why = t["note"] or ("acceptance criteria met" if t["criteria_met"] else "acceptance criteria not met")
@@ -412,9 +412,10 @@ def apply_task_verdicts(summary: dict) -> None:
             continue
         if outcome:
             changed.append(outcome)
+            paths.append(mod.find(root, t["id"]).path.relative_to(root).as_posix())
     if changed:
-        log(f"review: tasks updated: {', '.join(changed)}. Commit docs/tasks/ to record it. "
-            "If the remote rejects this push, undo it with: git checkout -- docs/tasks/")
+        log(f"review: tasks updated: {', '.join(changed)}. Commit them to record it. "
+            f"If the remote rejects this push, undo only these with: git checkout -- {' '.join(paths)}")
 
 
 def line_delta(f: dict) -> str:
