@@ -354,9 +354,13 @@ def cmd_next(root: Path, a: argparse.Namespace) -> int:
 def cmd_set(root: Path, a: argparse.Namespace) -> int:
     t = find(root, a.id)
     old_status, old_verify = t["status"], t["verify"]
+    from_review = old_status == "review" or t["escalated"] == "review"  # in review, or escalated out of it
     if a.verify is not None:
         if old_verify and a.verify != old_verify and not a.force:  # no quiet swap to an easier verifier
             raise SystemExit(f"error: {a.id} is verified by {old_verify}; changing the verifier needs --force")
+        if old_verify and a.verify != old_verify and from_review and a.who != "human":
+            raise SystemExit(f"error: {a.id} is waiting for {old_verify}'s review: only a human can change its "
+                             "verifier (--as human --force)")
         t.meta["verify"] = a.verify
     if a.owner:
         t.meta["owner"] = a.owner
@@ -372,10 +376,19 @@ def cmd_set(root: Path, a: argparse.Namespace) -> int:
             raise SystemExit(f"error: {a.id} must be in review before done "
                              "(a human can skip that with --as human --force)")
     # Sending work back from review is the verifier's call; anyone may escalate it (blocked, needs-human).
-    sends_back = old_status == "review" and new_status in ("open", "in-progress", "cancelled")
+    # A task escalated out of review (blocked / needs-human) is still the verifier's: it may only go back to
+    # review, unless the verifier or a human decides otherwise. Without this, review -> blocked -> open would
+    # send work back in two calls without the verifier.
+    sends_back = (from_review and new_status in ("open", "in-progress", "cancelled")
+                  or t["escalated"] == "review" and new_status == "done" and old_status != "review")
     if sends_back and a.who not in (checker, "human"):
-        raise SystemExit(f"error: {a.id} is in review: only its verifier ({checker}) or a human can send it "
-                         f"back (pass --as {checker}); to escalate, set blocked or needs-human")
+        where = "in review" if old_status == "review" else f"{old_status}, escalated from review"
+        raise SystemExit(f"error: {a.id} is {where}: only its verifier ({checker}) or a human can send it "
+                         f"back (pass --as {checker}); others can escalate it or return it to review")
+    if old_status == "review" and new_status in ("blocked", "needs-human"):
+        t.meta["escalated"] = "review"
+    elif new_status not in ("blocked", "needs-human"):
+        t.meta.pop("escalated", None)  # back in review, or the verifier / a human decided
     leaving_review = sends_back or (old_status == "review" and new_status == "done")
     if a.who and not leaving_review and (new_status != "done" or old_status == "done"):
         print("warning: --as only matters when closing a task or sending it back from review", file=sys.stderr)

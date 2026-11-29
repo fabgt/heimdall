@@ -140,6 +140,37 @@ class TaskBoardTests(unittest.TestCase):
         self.run_cmd("set", "T-0001", "--status", "open", "--as", "senior-tester")
         self.assertEqual(tasks.find(self.root, "T-0001")["status"], "open")
 
+    def test_escalated_review_task_only_returns_to_review(self):
+        self.new("Escalated", "senior-developer")  # verified by senior-tester
+        self.run_cmd("set", "T-0001", "--status", "review")
+        self.run_cmd("set", "T-0001", "--status", "blocked")          # anyone may escalate
+        self.assertEqual(tasks.find(self.root, "T-0001")["escalated"], "review")
+        for status in ("open", "in-progress", "cancelled"):            # the two-step send-back is refused
+            with self.subTest(status=status), self.assertRaises(SystemExit):
+                self.run_cmd("set", "T-0001", "--status", status)
+        with self.assertRaises(SystemExit):                            # so is a verifier swap by an agent
+            self.run_cmd("set", "T-0001", "--verify", "code-reviewer", "--force")
+        self.run_cmd("set", "T-0001", "--status", "needs-human")       # escalating further is fine
+        self.run_cmd("set", "T-0001", "--status", "review")            # and so is returning to review
+        t = tasks.find(self.root, "T-0001")
+        self.assertEqual((t["status"], t["escalated"]), ("review", ""))
+        self.assertNotIn("escalated:", t.path.read_text(encoding="utf-8"))
+        self.run_cmd("set", "T-0001", "--status", "blocked")
+        self.run_cmd("set", "T-0001", "--status", "open", "--as", "senior-tester")  # the verifier decides
+        self.assertEqual(tasks.find(self.root, "T-0001")["status"], "open")
+
+    def test_only_a_human_changes_the_verifier_of_a_task_in_review(self):
+        self.new("Reviewed", "senior-developer")
+        self.run_cmd("set", "T-0001", "--status", "review")
+        for args in (["--force"], ["--force", "--as", "senior-tester"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.run_cmd("set", "T-0001", "--verify", "code-reviewer", *args)
+        self.run_cmd("set", "T-0001", "--verify", "code-reviewer", "--force", "--as", "human")
+        self.assertEqual(tasks.find(self.root, "T-0001")["verify"], "code-reviewer")
+        self.new("Not in review", "senior-developer")                   # outside review --force is enough
+        self.run_cmd("set", "T-0002", "--verify", "code-reviewer", "--force")
+        self.assertEqual(tasks.find(self.root, "T-0002")["verify"], "code-reviewer")
+
     def test_anyone_can_escalate_a_task_in_review(self):
         self.new("Waiting on a decision", "senior-developer")
         for status in ("needs-human", "blocked"):  # e.g. the team-leader, without --as
