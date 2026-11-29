@@ -18,7 +18,8 @@ Usage:
 Agents can't edit task files with the file tools (.claude/settings.json denies Edit on docs/tasks/T-*.md): they
 write the body with `new --context/--criteria/--notes` and `note`, and the header with `set`.
 
-Status flow: open -> in-progress -> review -> done. No agent closes its own work: every task has a
+Status flow: open -> in-progress -> review -> done. A task leaves review only through its verifier or
+a human (--as), to done or back to open. No agent closes its own work: every task has a
 verifier (senior-tester, code-reviewer or human; by default chosen from the owner), and only the
 verifier or a human can set done, from review:
   python tools/tasks/tasks.py set T-0003 --status done --as senior-tester
@@ -369,8 +370,12 @@ def cmd_set(root: Path, a: argparse.Namespace) -> int:
         if old_status != "review" and not (a.who == "human" and a.force):
             raise SystemExit(f"error: {a.id} must be in review before done "
                              "(a human can skip that with --as human --force)")
-    if a.who and (new_status != "done" or old_status == "done"):
-        print("warning: --as only matters when setting status done", file=sys.stderr)
+    if old_status == "review" and new_status not in ("review", "done") and a.who not in (t["verify"], "human"):
+        raise SystemExit(f"error: {a.id} is in review: only its verifier ({t['verify']}) or a human can send it "
+                         f"back (pass --as {t['verify']})")
+    leaving_review = old_status == "review" and new_status != "review"
+    if a.who and not leaving_review and (new_status != "done" or old_status == "done"):
+        print("warning: --as only matters when closing a task or sending it back from review", file=sys.stderr)
     if a.force and a.verify is None and new_status != "done":
         print("warning: --force only applies to done or to changing the verifier", file=sys.stderr)
     t.meta["status"] = new_status

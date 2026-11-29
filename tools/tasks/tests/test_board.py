@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -38,13 +39,15 @@ class BoardTests(unittest.TestCase):
     def new(self, title: str, owner: str = "senior-developer", *extra: str) -> None:
         self.cmd(tasks, "new", "--title", title, "--owner", owner, "--from", "system-architect", *extra)
 
-    def build(self, ages: dict[str, int] | None = None) -> str:
-        ages = ages or {}
+    def dates(self, ages: dict[str, int]):
+        def git_dates(root, today):
+            return {p.relative_to(root).as_posix(): today - dt.timedelta(days=ages.get(p.name[:6], 0))
+                    for p in (root / "docs/tasks").glob("T-*.md")}
+        return mock.patch.object(board, "git_dates", git_dates)
 
-        def changed(root, path, today):
-            return today - dt.timedelta(days=ages.get(path.name[:6], 0))
-        with mock.patch.object(board, "last_changed", changed):
-            code, _ = self.cmd(board, "--today", TODAY.isoformat())
+    def build(self, ages: dict[str, int] | None = None, today: dt.date = TODAY) -> str:
+        with self.dates(ages or {}):
+            code, _ = self.cmd(board, "--today", today.isoformat())
         self.assertEqual(code, 0)
         return (self.root / "docs/tasks/BOARD.md").read_text(encoding="utf-8")
 
@@ -58,7 +61,7 @@ class BoardTests(unittest.TestCase):
         self.cmd(tasks, "set", "T-0004", "--status", "needs-human")
         self.cmd(tasks, "set", "T-0005", "--status", "cancelled")
         data = None
-        with mock.patch.object(board, "last_changed", lambda r, p, t: t):
+        with mock.patch.object(board, "git_dates", lambda r, t: {}):
             data = board.collect(self.root, TODAY)
         ids = {c: [x["task"]["id"] for x in data["columns"][c]] for c in board.COLUMNS}
         self.assertEqual(ids, {"Planned": ["T-0002"], "Ready": ["T-0003"], "In progress": ["T-0001"],
@@ -98,9 +101,42 @@ class BoardTests(unittest.TestCase):
         self.assertLess(md.index("T-0001**"), md.index("T-0010**"))
         self.assertNotIn("T-0012**", md)  # oldest
 
+    def test_check_ignores_the_calendar(self):
+        self.new("Old work", "infra-architect")
+        self.cmd(tasks, "set", "T-0001", "--status", "in-progress")
+        self.build({"T-0001": 4})
+        later = (TODAY + dt.timedelta(days=6)).isoformat()
+        with self.dates({"T-0001": 10}):  # six days later: new date stamp and stale age, no task change
+            self.assertEqual(self.cmd(board, "--check", "--today", later)[0], 0)
+
+    def test_every_header_value_is_escaped_in_the_table(self):
+        self.new("Pipes", "senior-developer", "--milestone", "M1 | M2")
+        md = self.build()
+        row = next(line for line in md.splitlines() if "T-0001**" in line)
+        self.assertEqual(row.count(" | "), len(board.COLUMNS) - 1, row)
+        self.assertIn("M1 \\| M2", row)
+
+    def test_git_dates_reads_the_whole_folder_in_one_go(self):
+        run = lambda *a: subprocess.run(["git", *a], cwd=self.root, check=True, capture_output=True)  # noqa: E731
+        run("init", "-q")
+        run("config", "user.email", "t@example.com")
+        run("config", "user.name", "T")
+        run("config", "commit.gpgsign", "false")
+        self.new("Committed")
+        self.new("Changed later")
+        run("add", "-A")
+        run("commit", "-q", "-m", "tasks", "--date", "2026-11-01T10:00:00")
+        self.cmd(tasks, "set", "T-0002", "--priority", "P1")  # uncommitted change
+        with mock.patch.object(board.subprocess, "run", wraps=subprocess.run) as spy:
+            dates = board.git_dates(self.root, TODAY)
+        self.assertEqual(spy.call_count, 2)
+        by_id = {k.split("/")[-1][:6]: v for k, v in dates.items()}
+        self.assertEqual(by_id["T-0002"], TODAY)
+        self.assertLessEqual(by_id["T-0001"], dt.date.today())  # committer date of the commit
+
     def test_check_reports_an_outdated_board(self):
         self.new("One")
-        with mock.patch.object(board, "last_changed", lambda r, p, t: t):
+        with mock.patch.object(board, "git_dates", lambda r, t: {}):
             self.assertEqual(self.cmd(board, "--check", "--today", TODAY.isoformat())[0], 1)
             self.cmd(board, "--today", TODAY.isoformat(), "--no-html")
             self.assertEqual(self.cmd(board, "--check", "--today", TODAY.isoformat())[0], 0)
@@ -108,10 +144,11 @@ class BoardTests(unittest.TestCase):
             self.assertEqual(self.cmd(board, "--check", "--today", TODAY.isoformat())[0], 1)
         self.assertFalse((self.root / ".kanban").exists())
 
-    def test_last_changed_without_git_is_today(self):
+    def test_without_git_tasks_count_as_changed_today(self):
         self.new("No git")
-        path = next((self.root / "docs/tasks").glob("T-0001-*.md"))
-        self.assertEqual(board.last_changed(self.root, path, TODAY), TODAY)
+        self.assertEqual(board.git_dates(self.root, TODAY), {})
+        data = board.collect(self.root, TODAY)
+        self.assertEqual(data["columns"]["Ready"][0]["changed"], TODAY)
 
 
 if __name__ == "__main__":

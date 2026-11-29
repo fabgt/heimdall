@@ -121,6 +121,18 @@ class TaskBoardTests(unittest.TestCase):
         self.run_cmd("set", "T-0002", "--status", "done", "--as", "senior-tester")
         self.assertEqual(tasks.find(self.root, "T-0002")["status"], "done")
 
+    def test_only_the_verifier_or_a_human_sends_a_review_back(self):
+        self.new("Built", "senior-developer")  # verified by senior-tester
+        self.run_cmd("set", "T-0001", "--status", "review")
+        for args in ([], ["--as", "code-reviewer"]):  # e.g. the team-leader, or the wrong verifier
+            for status in ("open", "in-progress", "blocked"):
+                with self.subTest(args=args, status=status), self.assertRaises(SystemExit):
+                    self.run_cmd("set", "T-0001", "--status", status, *args)
+        self.assertEqual(tasks.find(self.root, "T-0001")["status"], "review")
+        self.run_cmd("set", "T-0001", "--priority", "P1")  # other fields stay editable
+        self.run_cmd("set", "T-0001", "--status", "open", "--as", "senior-tester")
+        self.assertEqual(tasks.find(self.root, "T-0001")["status"], "open")
+
     def test_review_outcome_closes_or_sends_back_code_reviewer_tasks(self):
         self.new("Infra change", "infra-architect")   # verified by code-reviewer
         self.new("Dev change", "senior-developer")    # verified by senior-tester
