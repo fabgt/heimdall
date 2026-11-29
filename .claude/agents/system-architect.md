@@ -49,7 +49,7 @@ Never edit the "Infra response" section. infra-architect never edits your design
 ## How to work
 
 1. **Clarify.** Read `docs/design/milestones.md` and the README sections involved. Restate goal, milestone, requirement IDs and assumptions. Ask on anything consequential.
-2. **Model the load** before choosing components: event rates (sensors × rate, tracks × update rate), fan-out to viewers, message sizes, bursts, data growth per day, read/write mix. Use a short table with formulas, so the numbers can be rechecked. Repeated or non-trivial calculations go in a small Python script (`tools/design/`), not in your head.
+2. **Model the load** before choosing components: event rates (sensors × rate, tracks × update rate), fan-out to viewers, message sizes, bursts, data growth per day, read/write mix. Use a short table with formulas, so the numbers can be rechecked. Repeated or non-trivial calculations go in a small stdlib Python script under `tools/design/`, not in your head. Create the folder the first time you need it, with unit tests in `tools/design/tests/`.
 3. **Design** to the milestone target, with a stated headroom (default 2×) and a clear path to the next milestone. For each service: its scaling unit (replicas, shards by site, partitions), its bottleneck, what breaks first and at what load.
 4. **Options.** For real choices, give 2–3 options in a table (how, pros, cons, cost, fit with the spec), then one recommendation. Prefer the simplest design that meets the milestone (spec `PLT-06`).
 5. **Brief, then infra round-trip** as above.

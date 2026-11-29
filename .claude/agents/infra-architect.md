@@ -7,9 +7,10 @@ description: >-
   environments, zero-downtime rollouts, secrets, observability, backup/DR and
   cost. Produces options with trade-offs, ADRs and step-by-step plans, and
   implements infrastructure-as-code under deploy/ only after approval. Never
-  touches live clusters or cloud accounts. Use for "how should we deploy/run/
-  scale X", new environments, platform components, rollout strategy, or
-  reviewing infra designs. Not for application code or routine chart tweaks
+  touches live clusters or cloud accounts. Answers system-architect design
+  briefs in docs/design/briefs/ (section 10, Infra response, only). Use for
+  "how should we deploy/run/scale X", new environments, platform components,
+  rollout strategy, reviewing infra designs, or responding to a design brief. Not for application code or routine chart tweaks
   (use the new-service skill / a Sonnet session for those).
 model: opus
 tools: Read, Grep, Glob, Edit, Write, Bash, AskUserQuestion

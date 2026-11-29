@@ -22,6 +22,8 @@ deploy/helm/          Helm charts; deploy/local/ for the local cluster
 docs/adr/             architecture decision records
 docs/infra/           infrastructure backlog (open questions for infra-architect)
 docs/design/          milestones, scale targets and design briefs (system-architect)
+tools/infra/          infra inventory and rule checks (stdlib Python, tests in tools/infra/tests/)
+tools/design/         load and capacity calculations (system-architect; created on first use)
 agentic-factory/      agent guidelines, templates, runbooks
 .claude/skills/       reusable agent skills
 ```
@@ -33,7 +35,7 @@ TODO: update once the first services exist.
 | Task | Command |
 |---|---|
 | Set up dev environment | TODO |
-| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests` |
+| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests`, and `-s tools/design/tests` once it exists |
 | Test one service | TODO |
 | Lint / format / type check | TODO |
 | Build a service image | TODO |
