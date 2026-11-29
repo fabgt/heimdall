@@ -13,7 +13,7 @@ The goal is **reliable results**, not maximum autonomy. An agent does its best w
 | [`templates/SKILL.md`](templates/SKILL.md) | Template for a new skill (a reusable, repeatable procedure). |
 | [`runbooks/`](runbooks/) | Runbooks for multi-step jobs that chain several tasks and tools (see [Runbook template](#runbook-template)). |
 | `../.claude/skills/<name>/SKILL.md` | Where finished skills live, so agents can find and load them. |
-| [`../.claude/agents/`](../.claude/agents/) | Read-only review agents `commit-triage` and `code-reviewer`, run by the git hooks (see [Automatic code review](#automatic-code-review)). |
+| [`../.claude/agents/`](../.claude/agents/) | Agent definitions (see [Agent index](#agent-index)). |
 | [`../.githooks/`](../.githooks/) | Git hooks that run the reviewer after each commit and before each push. |
 
 ---
@@ -112,6 +112,18 @@ The hooks need Python 3.9+ and the Claude Code CLI: `claude` on the PATH, the bi
 | `REVIEW_DEBUG=1` | Print a traceback when the reviewer itself fails. Hooks always let the commit or push continue. |
 
 To change *what* is checked, edit the agent definitions. To change the rules, diff limits, models or the report layout, edit `review.py`, and run its tests: `python -m unittest discover -s .githooks/tests`.
+
+---
+
+## Agent index
+
+| Agent | Model | Purpose | Writes? |
+|---|---|---|---|
+| [commit-triage](../.claude/agents/commit-triage.md) | Sonnet | Quick check of each commit: "OK to merge" or "deeper review recommended" (git hook). | No (JSON only) |
+| [code-reviewer](../.claude/agents/code-reviewer.md) | Opus | Detailed review before each push (git hook). | No (JSON only) |
+| [infra-architect](../.claude/agents/infra-architect.md) | Opus | Infrastructure and deployment design: options, ADRs (`docs/adr/`), plans; implements under `deploy/` after approval. Starts from `tools/infra/inventory.py`. Never touches live clusters. | After approval |
+
+Use an agent by asking for it ("use the infra-architect agent to …") or with `claude --agent <name>`.
 
 ---
 

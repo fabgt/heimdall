@@ -295,7 +295,7 @@ heimdall/
 │   ├── helm/                   # one chart per service + umbrella chart
 │   └── local/                  # kind/k3d or compose setup
 ├── docs/adr/                   # architecture decision records
-└── tools/                      # sensor simulators, load tests
+└── tools/                      # infra inventory, sensor simulators, load tests
 ```
 
 ---

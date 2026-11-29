@@ -31,12 +31,13 @@ TODO: update once the first services exist.
 | Task | Command |
 |---|---|
 | Set up dev environment | TODO |
-| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests` and `python -m unittest discover -s .claude/skills/new-service/tests` |
+| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests` |
 | Test one service | TODO |
 | Lint / format / type check | TODO |
 | Build a service image | TODO |
 | Start local cluster | TODO |
 | Deploy to local cluster | TODO |
+| Infrastructure inventory (charts, Argo CD, ADRs, rule checks) | `python tools/infra/inventory.py [--render] [--strict]` |
 | Enable review git hooks (once per clone) | `git config core.hooksPath .githooks` |
 | Review a commit range on demand | `sh .githooks/review.sh manual <base> <head> [deep\|triage]` → `.reviews/latest.html` |
 
@@ -102,7 +103,7 @@ Prices are the published API rates as of 2026-11. With a subscription the same r
 2. **Plan:** for anything beyond a small fix, write a step-by-step plan with validation and acceptance criteria per step. Wait for approval.
 3. **Pilot:** apply the change to one small case first (one service, one schema, one sample) and check it.
 4. **Expand and validate:** finish the work, run the tests and checks listed above, and report the results honestly, including failures.
-5. **Look for a skill first:** if `.claude/skills/` has one for the task, follow it.
+5. **Look for a skill or agent first:** if `.claude/skills/` has one for the task, follow it. For infrastructure and deployment design, use the `infra-architect` agent (`.claude/agents/`).
 6. **After committing:** each commit is triaged (rules, else `commit-triage` on Sonnet) as "OK to merge" or "deeper review recommended". The `code-reviewer` agent (Opus) reviews before each push, unless all commits were triaged trivial. **A critical finding blocks the push.** Fix it, or override deliberately with `REVIEW_BLOCK=0`. Read `.reviews/latest.html`, answer its questions, and address `major` findings before merging. Never commit `.reviews/`.
 
 ## Stop and ask a human when
