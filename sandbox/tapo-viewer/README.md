@@ -30,6 +30,24 @@ python sandbox/tapo-viewer/server.py [--port 8080] [--stream stream1|stream2] [-
 Open <http://127.0.0.1:8080/>. Arrow keys or buttons move the camera, space stops. Ctrl+C stops the server and ffmpeg.
 `stream2` is the low-resolution stream.
 
+## Helper: start, stop, check
+
+```text
+python sandbox/tapo-viewer/tools/viewer.py start  [--port 8080] [--scenario real|unreachable|no-ffmpeg] [--timeout 20]
+python sandbox/tapo-viewer/tools/viewer.py status [--port 8080]
+python sandbox/tapo-viewer/tools/viewer.py stop   [--port 8080] [--grace 8]
+```
+
+- `start` reloads PATH from the Windows registry (Machine + User), runs the server detached, records its PID in
+  `<temp dir>/heimdall-tapo-viewer-<port>.json` (outside the repo) and waits for `/api/status`. It refuses to start when the
+  port is in use by a process it did not start.
+- `status` prints `ffmpeg`, `configured`, `camera_reachable`, `ptz`, whether the port answers on `127.0.0.1` only, and the number
+  of ffmpeg processes. It never prints host, user, password or command lines.
+- `stop` ends only the server recorded by `start` (graceful first, then forced; on Windows `taskkill /T` also ends its ffmpeg
+  children), then checks that the port is free. Servers started any other way are never touched.
+- `--scenario unreachable`: `TAPO_HOST=127.0.0.1`, dummy credentials, nonexistent env file (the repo `.env` is not read).
+  `--scenario no-ffmpeg`: the same, and every PATH entry containing ffmpeg is removed.
+
 ## Test
 
 ```text
@@ -37,8 +55,9 @@ python -m unittest discover -s sandbox/tapo-viewer/tests
 node --test sandbox/tapo-viewer/tests/
 ```
 
-No camera or ffmpeg needed (subprocess and network calls are mocked). The Node tests (`tests/people.test.mjs`, built-in `node:test`,
-no npm packages) cover the counting logic in `static/people.js`; they need Node.js LTS.
+No camera or ffmpeg needed (subprocess and network calls are mocked). The Node tests (built-in `node:test`, no npm packages; they need Node.js LTS) cover two things:
+`tests/people.test.mjs` the counting logic in `static/people.js`, and `tests/index.test.mjs` the page's
+status, PTZ and stream-retry script (run against a fake DOM).
 
 ## Routes
 
@@ -46,9 +65,9 @@ no npm packages) cover the counting logic in `static/people.js`; they need Node.
 |---|---|
 | `GET /` | the page |
 | `GET /static/people.js` | counting logic of the person detector (the only static file served; any other `/static/*` is 404) |
-| `GET /stream.mjpg` | MJPEG stream (503 JSON error if ffmpeg is missing or the camera fails) |
+| `GET /stream.mjpg` | MJPEG stream (503 JSON error if ffmpeg is missing or the camera fails; after an auth failure, 401 `auth_failed` for 60 s without starting ffmpeg) |
 | `POST /api/ptz` | `{"direction": "up\|down\|left\|right\|stop\|home"}`; `home` returns 501 if unsupported; needs `Content-Type: application/json` (415), foreign `Origin` gets 403 |
-| `GET /api/status` | ffmpeg, camera reachability and PTZ state (no credentials) |
+| `GET /api/status` | ffmpeg, camera reachability, PTZ state and `stream_state` (`ok`, `auth_failed`, `unreachable`, `busy`, `unknown`; last stream outcome). No credentials |
 
 ## Notes
 

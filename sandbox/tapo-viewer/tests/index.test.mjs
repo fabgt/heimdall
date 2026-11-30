@@ -127,3 +127,43 @@ test("ptz command error sticks across status polls until a command succeeds", as
   await p.ctx.status();
   assert.equal(p.banner.className, "");
 });
+
+test("stream auth failure (ptz fine): no automatic retry, Retry button, auth message", async () => {
+  const p = setup(() => ({ status: 200, body: { ...OK.body, stream_state: "auth_failed" } }));
+  await flush();
+  const before = p.img.src;
+  p.timers.length = 0;
+  await p.img.listeners.error();
+  assert.equal(p.timers.length, 0);
+  assert.equal(p.img.src, before);
+  assert.equal(p.retry.hidden, false);
+  assert.equal(p.banner.className, "err");
+  assert.match(p.banner.textContent, /Authentication failed/);
+});
+
+test("busy: shows the busy message and still retries with backoff", async () => {
+  const p = setup(() => ({ status: 200, body: { ...OK.body, stream_state: "busy" } }));
+  await flush();
+  p.timers.length = 0;
+  await p.img.listeners.error();
+  assert.match(p.banner.textContent, /Too many streams/);
+  assert.equal(p.timers.length, 1);
+});
+
+test("a hard error (camera unreachable) is not overwritten by the generic stream error", async () => {
+  const p = setup(() => ({ status: 200, body: { ...OK.body, camera_reachable: false } }));
+  await flush();
+  await p.img.listeners.error();
+  assert.match(p.banner.textContent, /Camera unreachable/);
+  await p.ctx.status();
+  assert.match(p.banner.textContent, /Camera unreachable/);
+});
+
+test("a ptz error is not overwritten by a stream error", async () => {
+  const p = setup(() => OK);
+  await flush();
+  p.ctx.fetch = async (url) => ({ ok: url === "/api/status", json: async () => (url === "/api/status" ? OK.body : { error: "unsupported" }) });
+  await p.ctx.ptz("up");
+  await p.img.listeners.error();
+  assert.match(p.banner.textContent, /Not supported/);
+});

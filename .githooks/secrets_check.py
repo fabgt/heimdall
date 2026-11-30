@@ -7,30 +7,55 @@ MIN_LEN or more characters. Prints only key names and paths, never values. Modif
 
 If Python 3.9+ is missing, the pre-commit wrapper prints a notice and lets the commit through.
 
-Env: SECRETS_CHECK=0 skips the check; SECRETS_CHECK_MAX_BYTES (default 1 MiB) caps file size,
+Env: SECRETS_CHECK=0 skips the check; a '# secrets-check: ignore' comment (same line after the
+value, or the line directly above) excludes one .env key; SECRETS_CHECK_MAX_BYTES (default 1 MiB) caps file size,
 bigger files are listed as skipped. Stdlib only.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 MIN_LEN = 6
 DEFAULT_MAX_BYTES = 1024 * 1024
 
 
-def git(*args: str, input: bytes | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], input=input, capture_output=True)
+def git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True)
+
+
+IGNORE_RE = re.compile(r"^\s*#?\s*secrets-check:\s*ignore\s*$")
+IGNORE_LINE_RE = re.compile(r"^\s*#\s*secrets-check:\s*ignore\s*$")
+
+
+def _add(pairs: list[tuple[str, str]], key: str, value: str) -> None:
+    if len(value) >= MIN_LEN:
+        pairs.append((key, value))
 
 
 def parse_env(text: str) -> list[tuple[str, str]]:
-    """KEY=value pairs with value >= MIN_LEN chars. Handles export, quotes, comments."""
-    pairs = []
-    for line in text.lstrip(chr(0xFEFF)).splitlines():
-        line = line.strip()
+    """(KEY, value) pairs for values of MIN_LEN or more chars.
+
+    Handles export, quotes, comments and quoted values that span lines (each line of the
+    value is returned as its own pair under the same key). A key is left out when the line
+    ends with "# secrets-check: ignore" (after whitespace, or after the closing quote) or the
+    line directly above is that comment. The comment is never part of a value; a '#' inside
+    quotes, or glued to an unquoted value, belongs to the value.
+    """
+    lines = [ln.rstrip("\r") for ln in text.lstrip(chr(0xFEFF)).split("\n")]
+    pairs: list[tuple[str, str]] = []
+    ignore_next = False
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        i += 1
+        line = raw.strip()
+        above_ignores, ignore_next = ignore_next, bool(IGNORE_LINE_RE.match(line))
         if not line or line.startswith("#") or "=" not in line:
             continue
         if line.startswith("export "):
@@ -39,12 +64,40 @@ def parse_env(text: str) -> list[tuple[str, str]]:
         key, value = key.strip(), value.strip()
         if not key or any(c.isspace() for c in key):
             continue
-        if value[:1] in ("'", '"') and value.count(value[0]) >= 2:
-            value = value[1 : value.index(value[0], 1)]
+        ignored = above_ignores
+        values: list[str]
+        quote = value[:1]
+        if quote in ("'", '"'):
+            body = [value[1:]]
+            rest = None
+            j = i
+            while True:
+                pos = body[-1].find(quote)
+                if pos >= 0:
+                    rest = body[-1][pos + 1 :]
+                    body[-1] = body[-1][:pos]
+                    break
+                if j >= len(lines):
+                    break
+                body.append(lines[j])
+                j += 1
+            if rest is None:  # never closed: treat as a single-line value, keep parsing after it
+                values = [value[1:].strip()]
+            else:
+                values = [v.strip() for v in body]
+                i = j
+                if IGNORE_RE.match(rest) and rest.strip():
+                    ignored = True
         else:
-            value = value.split(" #", 1)[0].strip()
-        if len(value) >= MIN_LEN:
-            pairs.append((key, value))
+            m = re.search(r"\s#", value)
+            if m:
+                ignored = ignored or bool(IGNORE_RE.match(value[m.start() :].strip()))
+                value = value[: m.start()]
+            values = [value.strip()]
+        if ignored:
+            continue
+        for v in values:
+            _add(pairs, key, v)
     return pairs
 
 
@@ -53,14 +106,14 @@ def env_files(root: Path) -> list[Path]:
     for p in sorted(root.glob(".env*")):
         if not p.is_file():
             continue
-        if p.name == ".env" or git("check-ignore", "-q", "--", p.name).returncode == 0:
+        if p.name == ".env" or git("check-ignore", "-q", "--", p.name, cwd=root).returncode == 0:
             files.append(p)
     return files
 
 
-def staged_blobs() -> list[tuple[str, str]]:
-    """(path, blob sha) of added/copied/modified staged files; submodules excluded."""
-    out = git("diff", "--cached", "--raw", "-z", "--no-renames", "--diff-filter=ACM").stdout
+def staged_blobs(root: Path) -> list[tuple[str, str]]:
+    """(path, blob sha) of added/copied/modified/type-changed staged files; submodules excluded."""
+    out = git("diff", "--cached", "--raw", "-z", "--no-renames", "--diff-filter=ACMT", cwd=root).stdout
     parts = out.split(b"\0")
     blobs = []
     for meta, path in zip(parts[0::2], parts[1::2]):
@@ -68,6 +121,52 @@ def staged_blobs() -> list[tuple[str, str]]:
         if len(fields) >= 4 and fields[1] != "160000":
             blobs.append((path.decode("utf-8", "replace"), fields[3]))
     return blobs
+
+
+def scan_blobs(root: Path, blobs: list[tuple[str, str]], secrets: list[tuple[str, bytes]], cap: int):
+    """Read all blobs through one `git cat-file --batch`; return (hits, skipped paths)."""
+    hits: list[tuple[str, str]] = []
+    skipped: list[str] = []
+    proc = subprocess.Popen(
+        ["git", "cat-file", "--batch"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+
+    def feed() -> None:  # separate thread: avoids a pipe deadlock on large outputs
+        try:
+            for _, sha in blobs:
+                proc.stdin.write(sha.encode() + b"\n")
+            proc.stdin.close()
+        except OSError:
+            pass
+
+    writer = threading.Thread(target=feed, daemon=True)
+    writer.start()
+    try:
+        for path, _ in blobs:
+            header = proc.stdout.readline().split()
+            if len(header) != 3 or not header[2].isdigit():
+                continue  # "<sha> missing"
+            size = int(header[2])
+            if size > cap:
+                skipped.append(path)
+                left = size + 1
+                while left > 0:  # discard content and trailing newline in chunks
+                    chunk = proc.stdout.read(min(left, 65536))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+                continue
+            data = proc.stdout.read(size)
+            proc.stdout.read(1)
+            for key, value in secrets:
+                if value in data:
+                    hits.append((key, path))
+    finally:
+        proc.stdout.close()
+        writer.join(timeout=5)
+        proc.wait()
+    return hits, skipped
 
 
 def main(env: dict | None = None) -> int:
@@ -90,7 +189,7 @@ def main(env: dict | None = None) -> int:
         secrets += [(k, v.encode("utf-8")) for k, v in parse_env(text)]
     if not secrets:
         return 0
-    blobs = staged_blobs()
+    blobs = staged_blobs(root)
     if not blobs:
         return 0
 
@@ -98,19 +197,7 @@ def main(env: dict | None = None) -> int:
         cap = int(env.get("SECRETS_CHECK_MAX_BYTES", DEFAULT_MAX_BYTES))
     except ValueError:
         cap = DEFAULT_MAX_BYTES
-    hits: list[tuple[str, str]] = []
-    skipped: list[str] = []
-    for path, sha in blobs:
-        size = git("cat-file", "-s", sha).stdout.strip()
-        if not size.isdigit():
-            continue
-        if int(size) > cap:
-            skipped.append(path)
-            continue
-        data = git("cat-file", "blob", sha).stdout
-        for key, value in secrets:
-            if value in data:
-                hits.append((key, path))
+    hits, skipped = scan_blobs(root, blobs, secrets, cap)
 
     if skipped:
         print(f"secrets-check: skipped (larger than {cap} bytes): {', '.join(skipped)}", file=sys.stderr)

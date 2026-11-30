@@ -66,7 +66,65 @@ class ParseEnv(unittest.TestCase):
             [("A", "plainvalue"), ("B", "single quoted"), ("C", "double quoted"), ("E", "spaced")],
         )
 
-    def test_keys_with_dash_dot_and_bom_file(self):
+    def test_multiline_double_quoted_value_checked_per_line(self):
+        text = 'PEM="-----BEGIN KEY-----\nabcdef123456\nxy\n-----END KEY-----"\nNEXT=nextvalue1\n'
+        self.assertEqual(
+            secrets_check.parse_env(text),
+            [("PEM", "-----BEGIN KEY-----"), ("PEM", "abcdef123456"), ("PEM", "-----END KEY-----"), ("NEXT", "nextvalue1")],
+        )
+
+    def test_multiline_single_quoted_and_crlf(self):
+        text = "K='first-line-val\r\nsecond-line-val'\r\nZ=zzzzzzz\r\n"
+        self.assertEqual(
+            secrets_check.parse_env(text),
+            [("K", "first-line-val"), ("K", "second-line-val"), ("Z", "zzzzzzz")],
+        )
+
+    def test_continuation_lines_are_not_keys(self):
+        text = 'PEM="line one here\nFAKE=notakeyvalue\nend"\n'
+        self.assertEqual({k for k, _ in secrets_check.parse_env(text)}, {"PEM"})
+
+    def test_unclosed_quote_does_not_swallow_following_keys(self):
+        text = 'A="unclosed-value\nB=bbbbbbbb\n'
+        self.assertEqual(secrets_check.parse_env(text), [("A", "unclosed-value"), ("B", "bbbbbbbb")])
+
+    def test_ignore_same_line_after_value(self):
+        text = "A=aaaaaaaa # secrets-check: ignore\nB=bbbbbbbb\n"
+        self.assertEqual(secrets_check.parse_env(text), [("B", "bbbbbbbb")])
+
+    def test_ignore_same_line_after_quoted_value(self):
+        text = 'A="aaa # aaaa"  # secrets-check: ignore\nB=bbbbbbbb\n'
+        self.assertEqual(secrets_check.parse_env(text), [("B", "bbbbbbbb")])
+
+    def test_ignore_line_above_applies_to_next_line_only(self):
+        text = "# secrets-check: ignore\nA=aaaaaaaa\nB=bbbbbbbb\n"
+        self.assertEqual(secrets_check.parse_env(text), [("B", "bbbbbbbb")])
+        text = "# secrets-check: ignore\n\nA=aaaaaaaa\n"
+        self.assertEqual(secrets_check.parse_env(text), [("A", "aaaaaaaa")])
+
+    def test_ignore_line_above_multiline_value(self):
+        text = '# secrets-check: ignore\nA="aaaaaaaa\nbbbbbbbb"\nC=cccccccc\n'
+        self.assertEqual(secrets_check.parse_env(text), [("C", "cccccccc")])
+
+    def test_ignore_comment_never_part_of_value(self):
+        # without leading whitespace the '#' belongs to the value (dotenv rule), key not ignored
+        self.assertEqual(
+            secrets_check.parse_env("A=aaaaaaaa#secrets-check: ignore\n"),
+            [("A", "aaaaaaaa#secrets-check: ignore")],
+        )
+        # inside quotes it is value text, not an ignore
+        self.assertEqual(
+            secrets_check.parse_env('A="aaaaaaaa # secrets-check: ignore"\n'),
+            [("A", "aaaaaaaa # secrets-check: ignore")],
+        )
+        # a different comment is not an ignore, and is stripped from the value
+        self.assertEqual(secrets_check.parse_env("A=aaaaaaaa # note\n"), [("A", "aaaaaaaa")])
+
+    def test_quoted_value_containing_hash_works(self):
+        self.assertEqual(secrets_check.parse_env('A="pa#ss word#1"\n'), [("A", "pa#ss word#1")])
+        self.assertEqual(secrets_check.parse_env("A='pa #ss' # trailing\n"), [("A", "pa #ss")])
+
+    def test_keys_with_dash_and_dot(self):
         self.assertEqual(
             secrets_check.parse_env("my-key=dashvalue" + chr(10) + "my.key=dotvalue" + chr(10)),
             [("my-key", "dashvalue"), ("my.key", "dotvalue")],
@@ -133,6 +191,91 @@ class Check(unittest.TestCase):
             code, out, err = check()
             self.assertNotEqual(code, 0)
             self.assertIn("LOCAL", out + err)
+
+    def test_runs_from_subdirectory(self):
+        with Repo() as r:
+            r.write(".gitignore", ".env*\n!.env.example\n")
+            r.write(".env.example", "API_KEY=changeme-example\n")
+            r.write(".env.local", f"LOCAL={OTHER}\n")
+            r.stage("sub/a.txt", "changeme-example")
+            os.chdir(r.path / "sub")
+            self.assertEqual(check()[0], 0)
+            r.stage("sub/b.txt", OTHER)
+            self.assertNotEqual(check()[0], 0)
+
+    def test_type_change_symlink_to_file_scanned(self):
+        with Repo() as r:
+            r.write(".env", f"API_KEY={SECRET}\n")
+            link = subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"], cwd=r.path, input="target.txt",
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            git("update-index", "--add", "--cacheinfo", f"120000,{link},l", cwd=r.path)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "link", cwd=r.path)
+            git("rm", "-q", "--cached", "l", cwd=r.path)
+            r.stage("l", SECRET)  # now a regular file: a T entry
+            self.assertIn("T\tl", git("diff", "--cached", "--name-status", cwd=r.path))
+            code, out, err = check()
+            self.assertNotEqual(code, 0)
+            self.assertIn("API_KEY", out + err)
+
+    def test_submodule_entry_skipped(self):
+        with Repo() as r:
+            r.write(".env", f"API_KEY={SECRET}\n")
+            git("update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",sm", cwd=r.path)
+            self.assertEqual(check()[0], 0)
+
+    def test_ignored_key_line_above_not_checked_other_keys_still_are(self):
+        with Repo() as r:
+            r.write(".env", f"# secrets-check: ignore\nPUBLIC_ID={SECRET}\nTOKEN={OTHER}\n")
+            r.stage("a.txt", SECRET)
+            self.assertEqual(check()[0], 0)
+            r.stage("b.txt", OTHER)
+            code, out, err = check()
+            self.assertNotEqual(code, 0)
+            self.assertIn("TOKEN", out + err)
+            self.assertNotIn("PUBLIC_ID", out + err)
+
+    def test_ignored_key_same_line_not_checked(self):
+        with Repo() as r:
+            r.write(".env", f"PUBLIC_ID={SECRET} # secrets-check: ignore\nTOKEN={OTHER}\n")
+            r.stage("a.txt", SECRET)
+            self.assertEqual(check()[0], 0)
+            r.stage("b.txt", "secrets-check: ignore")  # comment text is not a value
+            self.assertEqual(check()[0], 0)
+            r.stage("c.txt", OTHER)
+            self.assertNotEqual(check()[0], 0)
+
+    def test_multiline_value_lines_found_in_staged_file(self):
+        with Repo() as r:
+            r.write(".env", 'PEM="-----BEGIN KEY-----\nMIIBVQIBADANBgkq\n-----END KEY-----"\n')
+            r.stage("a.txt", "x MIIBVQIBADANBgkq y")
+            code, out, err = check()
+            self.assertNotEqual(code, 0)
+            self.assertIn("PEM", out + err)
+
+    def test_all_blobs_read_by_one_cat_file_process(self):
+        with Repo() as r:
+            r.write(".env", f"API_KEY={SECRET}\n")
+            for i in range(60):
+                r.stage(f"d/f{i}.txt", f"content {i}")
+            r.stage("d/leak.txt", SECRET)
+            calls = []
+            real_popen, real_run = subprocess.Popen, subprocess.run
+            def spy_popen(args, *a, **k):
+                calls.append(list(args))
+                return real_popen(args, *a, **k)
+            def spy_run(args, *a, **k):
+                calls.append(list(args))
+                return real_run(args, *a, **k)
+            subprocess.Popen, subprocess.run = spy_popen, spy_run
+            try:
+                code, out, err = check()
+            finally:
+                subprocess.Popen, subprocess.run = real_popen, real_run
+            self.assertNotEqual(code, 0)
+            self.assertIn("d/leak.txt", out + err)
+            self.assertEqual(sum(1 for c in calls if "cat-file" in c), 1)
 
     def test_oversize_skipped_and_listed(self):
         with Repo() as r:

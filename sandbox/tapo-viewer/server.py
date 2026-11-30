@@ -53,7 +53,9 @@ class App:
         self._clock = clock
         self.max_streams = max_streams
         self._streams = threading.BoundedSemaphore(max_streams)
-        self._auth_failed: tuple | None = None  # (credentials key, expiry)
+        self._auth_failed: tuple | None = None  # (credentials key, expiry): ONVIF
+        self._stream_auth_failed: tuple | None = None  # same shape: RTSP
+        self._stream_outcome = "unknown"  # last stream attempt: ok|unreachable|busy|unknown
 
     def _cred_key(self) -> tuple:
         c = self.config
@@ -66,6 +68,26 @@ class App:
 
     def note_auth_failure(self) -> None:
         self._auth_failed = (self._cred_key(), self._clock() + AUTH_FAIL_TTL)
+
+    def stream_auth_cached(self) -> bool:
+        """True while a recent RTSP or ONVIF auth failure is remembered (same camera account)."""
+        f = self._stream_auth_failed
+        return bool(f and f[0] == self._cred_key() and self._clock() < f[1]) or self.auth_failure_cached()
+
+    def note_stream(self, outcome: str) -> None:
+        """Record the last stream outcome: ok, unreachable, busy or auth_failed."""
+        if outcome == "auth_failed":
+            self._stream_auth_failed = (self._cred_key(), self._clock() + AUTH_FAIL_TTL)
+            return
+        if outcome == "ok":
+            self._stream_auth_failed = None
+        self._stream_outcome = outcome
+
+    def stream_state(self) -> str:
+        f = self._stream_auth_failed
+        if f and f[0] == self._cred_key() and self._clock() < f[1]:
+            return "auth_failed"
+        return self._stream_outcome
 
     def move(self, direction: str) -> None:
         """PTZ command; raises like OnvifClient.move, but never contacts the camera during a cached auth failure."""
@@ -106,7 +128,8 @@ class App:
         else:
             ptz = self.ptz_state()
         return {"ffmpeg": bool(self.ffmpeg_check()), "configured": c.configured,
-                "camera_reachable": reachable, "ptz": ptz, "stream": c.stream}
+                "camera_reachable": reachable, "ptz": ptz, "stream": c.stream,
+                "stream_state": self.stream_state()}
 
 
 def make_handler(app: App):
@@ -252,7 +275,10 @@ def make_handler(app: App):
                 return self._json(503, {"error": "ffmpeg_missing"})
             if not app.config.configured:
                 return self._json(503, {"error": "not_configured", "missing": app.config.missing()})
+            if app.stream_auth_cached():  # no ffmpeg, no camera login (account lockout)
+                return self._json(401, {"error": "auth_failed"})
             if not app._streams.acquire(blocking=False):
+                app.note_stream("busy")
                 return self._json(503, {"error": "busy"})
             try:
                 frames = app.stream_factory()
@@ -263,9 +289,12 @@ def make_handler(app: App):
                 try:
                     first = next(frames)
                 except StopIteration:
+                    app.note_stream("unreachable")
                     return self._json(503, {"error": "camera_unreachable"})
                 except video.StreamError as exc:
+                    app.note_stream("auth_failed" if exc.code == "auth_failed" else "unreachable")
                     return self._json(503, {"error": exc.code})
+                app.note_stream("ok")
                 self.close_connection = True
                 self.send_response(200)
                 self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={BOUNDARY}")

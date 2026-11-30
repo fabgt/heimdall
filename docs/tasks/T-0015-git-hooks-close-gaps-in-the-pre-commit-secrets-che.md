@@ -2,7 +2,7 @@
 id: T-0015
 title: Git hooks: close gaps in the pre-commit secrets check from the 4763450 review
 owner: senior-developer
-status: open
+status: done
 priority: P2
 from: human
 verify: senior-tester
@@ -31,4 +31,5 @@ Stdlib only. Temp repos only; never read the real .env. Still never print values
 
 ## Result
 
-<Filled in by the owner when done: what changed (files, commits), how it was verified, follow-up tasks created.>
+Changed .githooks/secrets_check.py, .githooks/tests/test_secrets_check.py, AGENTS.md item 7 (not committed). parse_env: multiline quoted values checked per line under the same key, unclosed quote falls back to single line; per-key ignore via '# secrets-check: ignore' (same line after value/closing quote, preceded by whitespace; or line directly above); '#' inside quotes or glued to an unquoted value stays in the value. check-ignore and diff now run with cwd=repo root; --diff-filter=ACMT, 160000 still skipped. One git cat-file --batch process (writer thread, size from header, oversize content drained). Renamed test to test_keys_with_dash_and_dot. Tests: python -m unittest discover -s .githooks/tests -> 71 tests OK. 1000-file temp repo (about 600 bytes each): secrets_check.py 2.35s, via sh pre-commit 2.97s, leak in multiline PEM line detected. Exec bits unchanged (100755), files LF.
+Verified by senior-tester: 71 unit tests OK; byte scan of secrets_check.py, test file, pre-commit: 0 NUL/CR/non-ASCII/control. Manual temp-repo checks: multiline PEM mid-line, unclosed quote, <6 chars, per-key ignore (same line, above, not across blank, no carry-over, glued # not ignored), type-change symlink->file blocked, submodule skipped, 900KB/5MB blobs in sync (oversize listed as skipped), run from subdir, 1000 files 2.96s via hook, modes 100755. Minor: marker after a closing quote is accepted without the leading '#'.

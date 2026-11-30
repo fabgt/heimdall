@@ -28,6 +28,7 @@ Sandbox trial. Design: docs/design/sandbox-tapo-viewer-person-detection.md. Cove
 ## Notes
 
 Don't commit images or video of people (AGENTS.md: no real customer data); write results as text only.
+From the 642cd71 review: check in the user's browser whether the MJPEG <img> reports complete === true and fires load. If not, detection always shows 'no video' and the stream-error banner/backoff never resets after recovery.
 
 ## Result
 

@@ -365,7 +365,7 @@ class StaticTests(ServerCase):
         for path in ("/static/", "/static", "/static/index.html", "/static/server.py",
                      "/static/../server.py", "/static/%2e%2e/server.py", "/static/..%2fserver.py",
                      "/static/people.js/", "/static/people.js/../server.py", "/static//people.js",
-                     "/static/people.jsx", "/static/..\server.py"):
+                     "/static/people.jsx", r"/static/..\server.py"):
             with self.subTest(path=path):
                 self.assertEqual(self.raw(path)[0].status, 404)
 
@@ -503,6 +503,90 @@ class PtzTests(ServerCase):
     def test_not_configured_503(self):
         self.start(config=config.Config(), onvif_client=None)
         self.assertEqual(self.ptz("up")[0], 503)
+
+
+class StreamAuthFailureTests(ServerCase):
+    """RTSP auth failures are cached like ONVIF ones (same key, TTL, clock) so reloads cannot lock the account (T-0016)."""
+
+    def setUp(self):
+        self.now = [1000.0]
+        self.spawned = 0
+
+    def factory(self, error="auth_failed"):
+        def make():
+            self.spawned += 1
+
+            def gen():
+                if error:
+                    raise video.StreamError(error)
+                yield helpers.FRAME
+            return gen()
+        return make
+
+    def status(self):
+        return json.loads(self.request("GET", "/api/status")[1])
+
+    def test_failure_cached_second_request_refused_without_ffmpeg(self):
+        self.start(stream_factory=self.factory(), clock=lambda: self.now[0])
+        self.assertEqual(self.request("GET", "/stream.mjpg")[0], 503)
+        self.assertEqual(self.spawned, 1)
+        for _ in range(3):
+            status, data = self.request("GET", "/stream.mjpg")
+            self.assertEqual((status, json.loads(data)["error"]), (401, "auth_failed"))
+        self.assertEqual(self.spawned, 1)
+
+    def test_works_when_onvif_is_fine(self):
+        self.start(stream_factory=self.factory(), clock=lambda: self.now[0])
+        self.request("GET", "/stream.mjpg")
+        s = self.status()
+        self.assertEqual((s["ptz"], s["stream_state"]), ("ok", "auth_failed"))
+
+    def test_cache_expires_after_ttl(self):
+        self.start(stream_factory=self.factory(), clock=lambda: self.now[0])
+        self.request("GET", "/stream.mjpg")
+        self.now[0] += server.AUTH_FAIL_TTL - 1
+        self.assertEqual(self.request("GET", "/stream.mjpg")[0], 401)
+        self.assertEqual(self.spawned, 1)
+        self.now[0] += 2
+        self.assertEqual(self.request("GET", "/stream.mjpg")[0], 503)
+        self.assertEqual(self.spawned, 2)
+        self.assertEqual(self.status()["stream_state"], "auth_failed")
+
+    def test_credential_change_bypasses_cache(self):
+        self.start(stream_factory=self.factory(), clock=lambda: self.now[0])
+        self.request("GET", "/stream.mjpg")
+        self.app.config = config.Config("cam.local", "bob", "newpw")
+        self.assertEqual(self.status()["stream_state"], "unknown")
+        self.request("GET", "/stream.mjpg")
+        self.assertEqual(self.spawned, 2)
+
+    def test_status_keeps_existing_fields_and_adds_stream_state(self):
+        self.start(stream_factory=self.factory(), clock=lambda: self.now[0])
+        s = self.status()
+        self.assertEqual(s, {"ffmpeg": True, "configured": True, "camera_reachable": True, "ptz": "ok",
+                             "stream": "stream1", "stream_state": "unknown"})
+
+    def test_stream_state_ok_unreachable_busy(self):
+        self.start(stream_factory=self.factory(error=None), clock=lambda: self.now[0])
+        self.request("GET", "/stream.mjpg")
+        self.assertEqual(self.status()["stream_state"], "ok")
+        self.app.stream_factory = self.factory("camera_unreachable")
+        self.request("GET", "/stream.mjpg")
+        self.assertEqual(self.status()["stream_state"], "unreachable")
+        for _ in range(self.app.max_streams):
+            self.app._streams.acquire()
+        status, data = self.request("GET", "/stream.mjpg")
+        self.assertEqual((status, json.loads(data)["error"]), (503, "busy"))
+        self.assertEqual(self.status()["stream_state"], "busy")
+
+    def test_success_clears_failure(self):
+        self.start(stream_factory=self.factory(), clock=lambda: self.now[0])
+        self.request("GET", "/stream.mjpg")
+        self.now[0] += server.AUTH_FAIL_TTL + 1
+        self.app.stream_factory = self.factory(error=None)
+        self.request("GET", "/stream.mjpg")
+        self.assertEqual(self.status()["stream_state"], "ok")
+        self.assertEqual(self.request("GET", "/stream.mjpg")[0], 200)
 
 
 class StreamTests(ServerCase):

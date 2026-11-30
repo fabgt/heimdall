@@ -29,12 +29,16 @@ auth_failed:"Authentication failed. Check TAPO_USER / TAPO_PASSWORD and the came
 not_configured:"Not configured. Fill TAPO_HOST, TAPO_USER, TAPO_PASSWORD in .env.",unsupported:"Not supported by this camera.",
 ptz_error:"PTZ command failed.",unreachable:"Camera unreachable.",stream_error:"Video stream failed. Retrying.",busy:"Too many streams open. Close other viewer tabs and retry."};
 const banner=document.getElementById("banner"),img=document.getElementById("video"),retry=document.getElementById("retry");
-let sticky=false; // a stream or PTZ error is showing: the status poll must not overwrite it
+let sticky=false,stickyCode=null; // a stream or PTZ error is showing: the status poll must not overwrite it
 function show(code,ok,err){banner.className=(ok&&!err)?"":"err";banner.textContent=ok||MSG[code]||code;}
-function showSticky(code){sticky=true;show(code);}
-function clearSticky(){sticky=false;}
+function showSticky(code){sticky=true;stickyCode=code;show(code);}
+function clearSticky(){sticky=false;stickyCode=null;}
+function hardError(s){ // an error that the status itself explains
+  return !s.configured?"not_configured":!s.ffmpeg?"ffmpeg_missing":!s.camera_reachable?"camera_unreachable":
+    (s.ptz==="auth_failed"||s.stream_state==="auth_failed")?"auth_failed":null;
+}
 function render(s){
-  const hard=!s.configured?"not_configured":!s.ffmpeg?"ffmpeg_missing":!s.camera_reachable?"camera_unreachable":s.ptz==="auth_failed"?"auth_failed":null;
+  const hard=hardError(s);
   if(hard){clearSticky();return show(hard);}
   if(sticky)return;
   show(null,"Connected ("+s.stream+"), PTZ: "+s.ptz,s.ptz!=="ok");
@@ -63,8 +67,9 @@ img.addEventListener("load",()=>{backoff=BACKOFF_MIN;clearSticky();});
 img.addEventListener("error",async()=>{
   retry.hidden=false;
   const s=await status();
-  if(s&&(!s.configured||!s.ffmpeg||s.ptz==="auth_failed"))return; // retrying cannot help (or risks a lockout): user retries explicitly
-  if(s&&!sticky)showSticky("stream_error");
+  if(s&&(!s.configured||!s.ffmpeg||s.ptz==="auth_failed"||s.stream_state==="auth_failed"))return; // retrying cannot help (or risks a lockout): user retries explicitly
+  // a hard error stays as rendered; a PTZ error is kept; a stream message may be refined (busy / generic)
+  if(s&&!hardError(s)&&(!sticky||stickyCode==="busy"||stickyCode==="stream_error"))showSticky(s.stream_state==="busy"?"busy":"stream_error");
   clearTimeout(retryTimer);
   retryTimer=setTimeout(startStream,backoff);
   backoff=Math.min(backoff*2,BACKOFF_MAX);

@@ -144,6 +144,7 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(onvif.OnvifUnsupported):
             client(cam).move("up")
 
+
 def logins(cam):
     """Number of authenticated requests (each one is a login attempt the camera can count)."""
     return sum(1 for _, b in cam.calls if "UsernameToken" in b)
@@ -152,7 +153,13 @@ def logins(cam):
 def time_now_response():
     from datetime import datetime, timezone
     n = datetime.now(timezone.utc)
-    return TIME.replace("<tt:Hour>1<", f"<tt:Hour>{n.hour}<").replace("<tt:Minute>2<", f"<tt:Minute>{n.minute}<")         .replace("<tt:Second>3<", f"<tt:Second>{n.second}<").replace("2020", str(n.year))         .replace("<tt:Month>1<", f"<tt:Month>{n.month}<").replace("<tt:Day>2<", f"<tt:Day>{n.day}<")
+    return (TIME
+            .replace("<tt:Hour>1<", f"<tt:Hour>{n.hour}<")
+            .replace("<tt:Minute>2<", f"<tt:Minute>{n.minute}<")
+            .replace("<tt:Second>3<", f"<tt:Second>{n.second}<")
+            .replace("2020", str(n.year))
+            .replace("<tt:Month>1<", f"<tt:Month>{n.month}<")
+            .replace("<tt:Day>2<", f"<tt:Day>{n.day}<"))
 
 
 class LoginBudgetTests(unittest.TestCase):
