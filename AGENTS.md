@@ -38,7 +38,7 @@ TODO: update once the first services exist.
 | Task | Command |
 |---|---|
 | Set up dev environment | TODO |
-| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests`, `-s tools/tasks/tests`, `-s tools/ci/tests`, `-s .claude/skills/agents-map/tests`, and `-s tools/design/tests` once it exists |
+| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests`, `-s tools/tasks/tests`, `-s tools/ci/tests`, `-s .claude/skills/agents-map/tests`, and `-s tools/design/tests` once it exists. Sandbox: `python -m unittest discover -s sandbox/tapo-viewer/tests` and `node --test sandbox/tapo-viewer/tests/` |
 | Test one service | TODO |
 | Lint / format / type check | TODO |
 | Build a service image | TODO |
@@ -118,6 +118,7 @@ Prices are the published API rates as of 2026-11. With a subscription the same r
 4. **Expand and validate:** finish the work, run the tests and checks listed above, and report the results honestly, including failures.
 5. **Look for a skill or agent first:** if `.claude/skills/` has one for the task, follow it. For application design, scaling and milestone targets, use the `system-architect` agent. For infrastructure and deployment design, use the `infra-architect` agent (`.claude/agents/`). They agree through briefs in `docs/design/briefs/`. `test-architect` rules and plans testing (unit, integration, SIL); `senior-developer` implements and `senior-tester` builds the tests and verifies. Work moves between agents as tasks on the board (`docs/tasks/`); `ci-engineer` builds and maintains the CI pipelines and wires the gates test-architect defines; the `team-leader` agent keeps the kanban board (`docs/tasks/BOARD.md`) current and says which agent to run next.
 6. **After committing:** each commit is triaged (rules, else `commit-triage` on Sonnet) as "OK to merge" or "deeper review recommended". The `code-reviewer` agent (Opus) reviews before each push, unless all commits were triaged trivial. **A critical finding blocks the push.** Fix it, or override deliberately with `REVIEW_BLOCK=0`. Read `.reviews/latest.html`, answer its questions, and address `major` findings before merging. Never commit `.reviews/`.
+7. **Before committing:** the `pre-commit` hook (`.githooks/secrets_check.py`) blocks a commit when staged content contains a value (6+ characters) from the repo-root `.env` or another gitignored `.env*` file. It prints only key names and paths and changes nothing. Files over 1 MiB are listed as skipped. Without Python 3.9+ it prints a notice and lets the commit through. Multiline quoted values (e.g. a PEM key) are checked line by line. To exclude one key (e.g. a non-secret value that is also common text), put `# secrets-check: ignore` after its value on the same line (preceded by whitespace, or after the closing quote) or on the line directly above it; the comment is never part of the value. Last resort for a false positive: commit with `SECRETS_CHECK=0`.
 
 ## Stop and ask a human when
 
@@ -130,4 +131,8 @@ Prices are the published API rates as of 2026-11. With a subscription the same r
 
 ## Known pitfalls
 
-TODO: add an entry each time an agent makes the same mistake twice, then consider whether a skill should cover it.
+Add an entry each time an agent makes the same mistake twice, then consider whether a skill should cover it.
+
+- **Escape sequences in source turn into real characters.** Writing code that contains `\n`, `\r`, `\0` or `\ufeff` through a Bash heredoc, inline `python -c`, or sometimes the Edit tool, can put the real character (even a NUL byte) into the file, which breaks the syntax or quietly changes what a test checks. This happened in T-0014, T-0015, and in the first version of this entry.
+  - In tests, prefer forms that hold no backslash: `chr(0xFEFF)`, `bytes([0xEF, 0xBB, 0xBF])`, `"\r\n"` built as `chr(13) + chr(10)`.
+  - After writing such a file, scan it for NUL, CR and stray non-ASCII bytes before running the tests.

@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tapo viewer (sandbox)</title>
+<style>
+body{font-family:sans-serif;background:#111;color:#eee;margin:0;padding:1rem;text-align:center}
+#video{max-width:100%;max-height:70vh;background:#000;min-height:120px}
+#banner{padding:.5rem;margin:.5rem auto;max-width:640px;border-radius:4px;background:#2a2a2a}
+#banner.err{background:#7a1f1f}
+#stage{position:relative;display:inline-block;line-height:0}
+#overlay{position:absolute;left:0;top:0;pointer-events:none}
+#people{margin:.5rem auto;font-size:1.2rem}
+#people span{margin:0 .8rem}
+.pad{display:grid;grid-template-columns:repeat(3,4rem);grid-gap:.4rem;justify-content:center;margin:1rem auto}
+button{font-size:1.4rem;padding:.6rem;cursor:pointer}
+</style></head><body>
+<h1>Tapo viewer</h1>
+<div id="banner">Checking status...</div>
+<div id="stage"><img id="video" alt="live video"><canvas id="overlay"></canvas></div>
+<div id="people"><span>In view now: <b id="now">-</b></span><span>Peak since page opened: <b id="peak">-</b></span>
+<label><input type="checkbox" id="boxes" checked> Show boxes</label></div>
+<div><button id="retry" hidden>Retry stream</button></div>
+<div class="pad">
+<span></span><button data-d="up" title="Up">&uarr;</button><span></span>
+<button data-d="left" title="Left">&larr;</button><button data-d="stop" title="Stop">&#9632;</button><button data-d="right" title="Right">&rarr;</button>
+<span></span><button data-d="down" title="Down">&darr;</button><button data-d="home" title="Home">&#8962;</button>
+</div>
+<script>
+const MSG={ffmpeg_missing:"ffmpeg is not installed or not on PATH.",camera_unreachable:"Camera unreachable. Check TAPO_HOST and the network.",
+auth_failed:"Authentication failed. Check TAPO_USER / TAPO_PASSWORD and the camera account in the Tapo app.",
+not_configured:"Not configured. Fill TAPO_HOST, TAPO_USER, TAPO_PASSWORD in .env.",unsupported:"Not supported by this camera.",
+ptz_error:"PTZ command failed.",unreachable:"Camera unreachable.",stream_error:"Video stream failed. Retrying.",busy:"Too many streams open. Close other viewer tabs and retry."};
+const banner=document.getElementById("banner"),img=document.getElementById("video"),retry=document.getElementById("retry");
+let sticky=false,stickyCode=null; // a stream or PTZ error is showing: the status poll must not overwrite it
+function show(code,ok,err){banner.className=(ok&&!err)?"":"err";banner.textContent=ok||MSG[code]||code;}
+function showSticky(code){sticky=true;stickyCode=code;show(code);}
+function clearSticky(){sticky=false;stickyCode=null;}
+function hardError(s){ // an error that the status itself explains
+  return !s.configured?"not_configured":!s.ffmpeg?"ffmpeg_missing":!s.camera_reachable?"camera_unreachable":
+    (s.ptz==="auth_failed"||s.stream_state==="auth_failed")?"auth_failed":null;
+}
+function render(s){
+  const hard=hardError(s);
+  if(hard){clearSticky();return show(hard);}
+  if(sticky)return;
+  show(null,"Connected ("+s.stream+"), PTZ: "+s.ptz,s.ptz!=="ok");
+}
+async function status(){ // returns the status object, or null if the server could not be reached
+  try{const s=await (await fetch("/api/status")).json();render(s);return s;}
+  catch(e){show("Server not reachable");return null;}
+}
+async function ptz(d){
+  try{
+    const r=await fetch("/api/ptz",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({direction:d})});
+    if(r.ok){clearSticky();return;}
+    const j=await r.json().catch(()=>({}));showSticky(j.error||"error");
+  }catch(e){showSticky("Server not reachable");}
+}
+document.querySelectorAll(".pad button").forEach(b=>b.onclick=()=>ptz(b.dataset.d));
+const keys={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right"," ":"stop"};
+document.addEventListener("keydown",e=>{if(keys[e.key]&&!e.repeat){e.preventDefault();ptz(keys[e.key]);}});
+// Stream recovery: never open a second stream to find the error (the stream path logs in to the camera).
+// The error code comes from /api/status. An auth failure is not retried automatically (account lockout);
+// other failures reload the image with exponential backoff. The Retry button always works.
+const BACKOFF_MIN=2000,BACKOFF_MAX=30000;
+let backoff=BACKOFF_MIN,retryTimer=null;
+function startStream(){clearTimeout(retryTimer);retry.hidden=true;img.src="/stream.mjpg?t="+Date.now();}
+img.addEventListener("load",()=>{backoff=BACKOFF_MIN;clearSticky();});
+img.addEventListener("error",async()=>{
+  retry.hidden=false;
+  const s=await status();
+  if(s&&(!s.configured||!s.ffmpeg||s.ptz==="auth_failed"||s.stream_state==="auth_failed"))return; // retrying cannot help (or risks a lockout): user retries explicitly
+  // a hard error stays as rendered; a PTZ error is kept; a stream message may be refined (busy / generic)
+  if(s&&!hardError(s)&&(!sticky||stickyCode==="busy"||stickyCode==="stream_error"))showSticky(s.stream_state==="busy"?"busy":"stream_error");
+  clearTimeout(retryTimer);
+  retryTimer=setTimeout(startStream,backoff);
+  backoff=Math.min(backoff*2,BACKOFF_MAX);
+});
+retry.onclick=()=>{backoff=BACKOFF_MIN;startStream();};
+startStream();
+status();setInterval(status,10000);
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js" integrity="sha384-vE8hbVJ4lezako5rlvE7bY0BVzWlFhZncPlckrqNwcUQpVtgbENTgZ8TBbnPjZre" crossorigin="anonymous" onerror="window.__cdnFailed='tfjs'"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js" integrity="sha384-7qLdgfEQyO9ZQi9ArRHigK+IBto4XPk468jAqc+fnsXaZIcMAhQeLwzggRK7aESl" crossorigin="anonymous" onerror="window.__cdnFailed='coco-ssd'"></script>
+<script type="module">
+// Person detection: runs only in this browser; nothing is sent anywhere. Own try/catch, independent of PTZ/status code above.
+const nowEl=document.getElementById("now"),peakEl=document.getElementById("peak"),peopleEl=document.getElementById("people"),
+  boxesEl=document.getElementById("boxes"),overlay=document.getElementById("overlay"),vid=document.getElementById("video");
+const INTERVAL_MS=500,LOAD_TIMEOUT_MS=30000,MAX_FAILS=3;
+let stopped=false,counter=null,lastBoxes=[],lastNatural=[0,0];
+function clearOverlay(){const c=overlay.getContext("2d");c.clearRect(0,0,overlay.width,overlay.height);}
+function unavailable(reason){
+  stopped=true;clearOverlay();
+  nowEl.textContent="Detection unavailable";nowEl.title=String(reason);peakEl.textContent="-";
+}
+function drawBoxes(){
+  const w=vid.clientWidth,h=vid.clientHeight;
+  if(overlay.width!==w)overlay.width=w;
+  if(overlay.height!==h)overlay.height=h;
+  const c=overlay.getContext("2d");c.clearRect(0,0,w,h);
+  if(!boxesEl.checked||!lastNatural[0])return;
+  const sx=w/lastNatural[0],sy=h/lastNatural[1];
+  c.lineWidth=2;c.strokeStyle="#3f3";c.fillStyle="#3f3";c.font="14px sans-serif";c.textBaseline="top";
+  for(const p of lastBoxes){
+    const [x,y,bw,bh]=p.bbox;
+    c.strokeRect(x*sx,y*sy,bw*sx,bh*sy);
+    c.fillText(p.score.toFixed(2),x*sx+3,y*sy+3);
+  }
+}
+function show(r){nowEl.textContent=r.now;nowEl.title="";peakEl.textContent=r.peak;}
+function noVideo(){
+  if(counter)counter.reset();
+  lastBoxes=[];drawBoxes();
+  nowEl.textContent="no video";
+}
+function waitForLibs(){
+  return new Promise((resolve,reject)=>{
+    const t0=Date.now();
+    (function check(){
+      if(window.__cdnFailed)return reject(new Error("could not load "+window.__cdnFailed));
+      if(window.tf&&window.cocoSsd)return resolve();
+      if(Date.now()-t0>LOAD_TIMEOUT_MS)return reject(new Error("libraries did not load in 30 s"));
+      setTimeout(check,100);
+    })();
+  });
+}
+async function main(){
+  const {filterPersons,createCounter}=await import("/static/people.js");
+  counter=createCounter();
+  await waitForLibs();
+  const model=await Promise.race([
+    cocoSsd.load({base:"lite_mobilenet_v2"}),
+    new Promise((_,rej)=>setTimeout(()=>rej(new Error("model did not load in 30 s")),LOAD_TIMEOUT_MS)),
+  ]);
+  let fails=0;
+  async function tick(){
+    if(stopped)return;
+    try{
+      if(document.hidden)return;
+      if(!vid.complete||vid.naturalWidth===0){noVideo();return;}
+      const preds=await model.detect(vid,20,0.5);
+      fails=0;
+      const persons=filterPersons(preds,0.5);
+      lastBoxes=persons;lastNatural=[vid.naturalWidth,vid.naturalHeight];
+      show(counter.push(persons.length));drawBoxes();
+    }catch(e){
+      if(++fails>=MAX_FAILS)unavailable("detect failed "+MAX_FAILS+" times: "+e);
+    }finally{
+      if(!stopped)setTimeout(tick,INTERVAL_MS);
+    }
+  }
+  boxesEl.addEventListener("change",drawBoxes);
+  window.addEventListener("resize",drawBoxes);
+  tick();
+}
+try{main().catch(e=>unavailable(e&&e.message||e));}catch(e){unavailable(e);}
+</script></body></html>

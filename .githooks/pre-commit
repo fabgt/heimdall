@@ -1,0 +1,25 @@
+#!/bin/sh
+# Blocks a commit when a staged file contains a value from a local .env file.
+# Reads the repo-root .env (and gitignored .env* files), searches the staged content
+# of every staged file, prints only key names and paths (never values). Changes nothing.
+# Without Python 3.9+ it prints a notice and lets the commit through (never blocks on a missing tool).
+# False positive: SECRETS_CHECK=0 git commit ...   (skips the check for that commit)
+
+[ "${SECRETS_CHECK:-1}" = "0" ] && exit 0
+
+hooks_dir=$(dirname "$0")
+
+for candidate in python3 python "py -3"; do
+  # shellcheck disable=SC2086  # "py -3" must split
+  if $candidate -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1; then
+    py=$candidate
+    break
+  fi
+done
+if [ -z "${py:-}" ]; then
+  echo "secrets-check: Python 3.9+ not found; check skipped." >&2
+  exit 0
+fi
+
+# shellcheck disable=SC2086
+exec $py "$hooks_dir/secrets_check.py"
