@@ -117,13 +117,107 @@ class CiCheckTests(unittest.TestCase):
         self.assertIn("Jenkinsfile", out)
 
     def test_stage_detection(self):
-        self.assertEqual(ci_check.github_stages("on:\n  pull_request:\n"), {"pre-merge"})
-        self.assertEqual(ci_check.github_stages("on:\n  push:\n    branches: [main]\n"), {"post-merge"})
-        self.assertEqual(ci_check.github_stages("on:\n  push:\n    tags: ['v*']\n"), {"release"})
-        self.assertEqual(ci_check.github_stages("on:\n  schedule:\n    - cron: '0 2 * * *'\n"), {"nightly"})
-        self.assertEqual(ci_check.github_stages("on: [push, pull_request]\n"), {"pre-merge", "post-merge"})
-        self.assertEqual(ci_check.jenkins_stages("when { changeRequest() }"), {"pre-merge"})
-        self.assertEqual(ci_check.jenkins_stages("steps { sh 'x' }"), set(ci_check.STAGES))
+        def stages(text: str) -> set:
+            return ci_check.github_stages(ci_check.github_triggers(text))
+        self.assertEqual(stages("on:\n  pull_request:\n"), {"pre-merge"})
+        self.assertEqual(stages("on:\n  push:\n    branches: [main]\n"), {"post-merge"})
+        self.assertEqual(stages("on:\n  push:\n    tags: ['v*']\n"), {"release"})
+        self.assertEqual(stages("on:\n  schedule:\n    - cron: '0 2 * * *'\n"), {"nightly"})
+        self.assertEqual(stages("on: [push, pull_request]\n"), {"pre-merge", "post-merge"})
+        self.assertEqual(stages("on:\n  release:\n    types: [published]\n"), {"release"})
+        # release *branches* are not releases, and tags-ignore is not a tag filter
+        self.assertEqual(stages("on:\n  push:\n    branches: [main, 'release/**']\n"), {"post-merge"})
+        self.assertEqual(stages("on:\n  pull_request:\n    branches: [release/1.x]\n"), {"pre-merge"})
+        self.assertEqual(stages("on:\n  push:\n    tags-ignore: ['v*']\n"), {"post-merge"})
+        self.assertEqual(stages("on:\n  workflow_call:\n"), set())
+
+    def test_jenkins_stages_per_gate(self):
+        text = """
+            pipeline {
+              agent any
+              options { timeout(time: 30, unit: 'MINUTES') }
+              stages {
+                stage('gate:unit') { when { changeRequest() } steps { sh 'make unit' } }
+                stage('gate:it') { when { branch 'main' } steps { sh 'make it' } }
+                stage('publish') { when { branch 'main' } steps { sh 'docker tag a b' } }
+                stage('gate:release') { when { buildingTag() } steps { sh 'make release' } }
+                stage('gate:lint') { steps { sh 'make lint' } }
+              }
+            }
+            """
+        got = ci_check.jenkins_gate_stages(textwrap.dedent(text))
+        self.assertEqual(got["unit"], {"pre-merge"})        # not post-merge, although another stage is
+        self.assertEqual(got["it"], {"post-merge"})         # `docker tag` elsewhere doesn't make it a release
+        self.assertEqual(got["release"], {"release"})
+        self.assertEqual(got["lint"], {"pre-merge", "post-merge", "release"})  # no cron trigger: not nightly
+        self.assertIn("nightly", ci_check.jenkins_gate_stages(
+            "pipeline { triggers { cron('H 2 * * *') } stages { stage('gate:x') { steps { sh 'x' } } } }")["x"])
+
+    def test_reusable_workflows_inherit_the_callers_stages(self):
+        self.write(".github/workflows/tests.yml", f"""
+            on:
+              workflow_call:
+            permissions:
+              contents: read
+            jobs:
+              unit:
+                runs-on: ubuntu-latest
+                timeout-minutes: 10
+                steps:
+                  - uses: actions/checkout@{SHA}
+                  - name: gate:unit
+                    run: make unit
+            """)
+        self.write(".github/workflows/pr.yml", """
+            on:
+              pull_request:
+            permissions:
+              contents: read
+            jobs:
+              tests:
+                uses: ./.github/workflows/tests.yml
+            """)
+        self.gates({"id": "unit", "stage": "pre-merge", "command": "make unit", "required": True})
+        rep = self.check()
+        self.assertEqual((rep.errors, rep.warnings), ([], []))  # wired via the caller; no "runs by hand" warning
+
+    def test_least_privilege_and_job_timeouts(self):
+        self.write(".github/workflows/a.yml", f"""
+            on: push
+            permissions: write-all
+            jobs:
+              one:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: actions/checkout@{SHA}
+                    timeout-minutes: 5
+                  - run: make
+                    timeout-minutes: 5
+              two:
+                runs-on: ubuntu-latest
+                timeout-minutes: 10
+                steps:
+                  - run: make
+            """)
+        self.write(".github/workflows/b.yml", """
+            on: push
+            permissions:
+              contents: write
+            jobs: {}
+            """)
+        self.write(".github/workflows/c.yml", """
+            on: push
+            # ci-check: allow write publishes the changelog to the repo
+            permissions:
+              contents: write
+            jobs: {}
+            """)
+        errors = "\n".join(self.check().errors)
+        self.assertIn("a.yml: `permissions: write-all`", errors)
+        self.assertIn("a.yml: job `one` has no job-level `timeout-minutes:`", errors)  # step timeouts don't count
+        self.assertNotIn("job `two`", errors)
+        self.assertIn("b.yml: top-level write scope (contents: write)", errors)
+        self.assertNotIn("c.yml", errors)
 
     def test_github_hygiene_errors(self):
         self.write(".github/workflows/bad.yml", """
@@ -134,12 +228,12 @@ class CiCheckTests(unittest.TestCase):
                 steps:
                   - uses: actions/checkout@v4
                   - uses: ./local-action
-                  - run: echo AKIAABCDEFGHIJKLMNOP
+                  - run: echo AKIAABCDEFGHIJKLMNOP github_pat_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
             """)
         errors = "\n".join(self.check().errors)
-        for fragment in ("no top-level `permissions:`", "1 job(s) without `timeout-minutes:`",
+        for fragment in ("no top-level `permissions:`", "job `a` has no job-level `timeout-minutes:`",
                          "`actions/checkout@v4` is not pinned", "`pull_request_target` runs untrusted code",
-                         "AWS access key"):
+                         "AWS access key", "fine-grained token"):
             self.assertIn(fragment, errors)
         self.assertNotIn("./local-action", errors)  # local actions need no pin
 
@@ -147,6 +241,9 @@ class CiCheckTests(unittest.TestCase):
         self.write(".github/workflows/label.yml", GOOD_WORKFLOW.replace(
             "  pull_request:", "  pull_request_target:  # ci-check: allow pull_request_target labels only, no checkout"))
         self.assertFalse(any("pull_request_target" in e for e in self.check().errors))
+        self.write(".github/workflows/label.yml", GOOD_WORKFLOW.replace(
+            "  pull_request:", "  pull_request_target:  # ci-check: allow pull_request_target"))
+        self.assertTrue(any("pull_request_target" in e for e in self.check().errors))  # a reason is required
 
     def test_jenkins_hygiene_errors(self):
         self.write("Jenkinsfile", "node { sh 'make' }\n")
@@ -186,6 +283,11 @@ class CiCheckTests(unittest.TestCase):
                                   return_value=mock.Mock(returncode=1, stdout="pr.yml:3:1: bad", stderr="")):
             rep = ci_check.run_checks(self.root)[0]
         self.assertIn("actionlint: pr.yml:3:1: bad", rep.errors)
+        with mock.patch.object(ci_check.shutil, "which", return_value="actionlint"), \
+                mock.patch.object(ci_check.subprocess, "run",
+                                  side_effect=ci_check.subprocess.TimeoutExpired("actionlint", 120)):
+            rep = ci_check.run_checks(self.root)[0]
+        self.assertTrue(any(e.startswith("actionlint could not run") for e in rep.errors))
 
     def test_live_ci_deny_rules(self):
         """.claude/settings.json lets agents trigger and inspect CI, never touch secrets, settings or job configs."""
@@ -203,11 +305,23 @@ class CiCheckTests(unittest.TestCase):
                    "gh cache delete --all", "gh repo edit --default-branch dev", "gh ruleset list",
                    "gh api repos/fabgt/heimdall/branches/main/protection -X PUT --input p.json",
                    "gh api repos/x/y --method PATCH -f private=true",
+                   "gh api repos/o/r/rulesets --input r.json", "gh api graphql -f query='mutation { x }'",
+                   "gh api repos/o/r -XPATCH", "gh api repos/o/r --method=DELETE",
+                   "gh api repos/o/r/hooks -F url=https://x", "gh api repos/o/r/hooks --raw-field a=b",
+                   "java -jar jenkins-cli.jar -s http://ci disable-job heimdall",
+                   "java -jar jenkins-cli.jar -s http://ci safe-shutdown",
+                   "java -jar jenkins-cli.jar -s http://ci delete-node agent-1",
+                   "curl -X POST http://ci/scriptText --data-urlencode script=x",
+                   "curl -X POST http://ci/job/x/config.xml --data-binary @c.xml",
+                   "Invoke-WebRequest -Method Post http://ci/createItem?name=x",
                    "java -jar jenkins-cli.jar -s http://ci create-job build < job.xml",
                    "java -jar jenkins-cli.jar -s http://ci delete-credentials system::system::jenkins _ id",
                    "java -jar jenkins-cli.jar groovy = < script.groovy"]
         allowed = ["gh workflow run ci.yml --ref main", "gh run rerun 123 --failed", "gh run list --limit 5",
                    "gh run view 123 --log-failed", "gh workflow list", "gh api repos/fabgt/heimdall/actions/runs",
+                   "gh api repos/fabgt/heimdall/actions/runs --paginate --jq '.workflow_runs[].status'",
+                   "gh api repos/fabgt/heimdall-forks/pulls -H 'Accept: application/vnd.github+json'",
+                   "curl -s http://ci/job/heimdall/lastBuild/api/json",
                    "java -jar jenkins-cli.jar -s http://ci build heimdall/main -f", "actionlint",
                    "python tools/ci/ci_check.py"]
         for tool in ("Bash", "PowerShell"):

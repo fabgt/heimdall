@@ -67,7 +67,8 @@ Recommend one, list what you need from the user (hosting model, budget), and sto
 ## Hard limits
 
 - **Allowed against live CI:** triggering and rerunning runs, reading runs and logs.
-- **Never** (denied in `.claude/settings.json`): reading or writing secrets and variables, enabling or disabling workflows, deleting runs or caches, changing repository settings, rulesets or branch protection, and Jenkins job, credential, plugin or restart commands. Required checks on `main` are a human's change in the repository settings: write down what to set and ask.
+- **Never** (denied in `.claude/settings.json`): reading or writing secrets and variables, enabling or disabling workflows, deleting runs or caches, changing repository settings, rulesets or branch protection (`gh api` with `-f`/`-F`/`--input`/`-X`/`--method`, GraphQL), Jenkins job, node, credential, plugin, shutdown and restart commands, and the Jenkins and GitHub write APIs through curl or PowerShell web requests. Required checks on `main` are a human's change in the repository settings: write down what to set and ask.
+- The deny rules are a guardrail against mistakes, not a sandbox: other ways to call those APIs (a script with an HTTP library, for example) aren't blocked, and are just as forbidden. Read-only API calls are fine.
 - **Never deploy:** CI has no cluster credentials. Deployment goes through git and Argo CD.
 - **Never commit secrets**, tokens or customer data. **No new paid service or self-hosted infrastructure** without the user's approval (that's the ADR).
 

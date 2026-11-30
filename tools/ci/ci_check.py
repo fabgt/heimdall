@@ -3,21 +3,24 @@
 
 Checks:
   * pipeline hygiene, GitHub Actions (.github/workflows/*.yml|yaml):
-      - top-level `permissions:` (least privilege; no implicit write-all token);
-      - every job has `timeout-minutes:`;
+      - top-level `permissions:`, least privilege: no `write-all`, and no `write` scope unless the file says
+        why: `# ci-check: allow write <reason>`;
+      - every job (except reusable-workflow calls) has its own job-level `timeout-minutes:`;
       - every `uses:` action is pinned to a full 40-character commit SHA (supply chain);
-      - no `pull_request_target` unless the file says why: `# ci-check: allow pull_request_target <reason>`;
+      - no `pull_request_target` unless justified: `# ci-check: allow pull_request_target <reason>`;
       - no secret-looking literals (private keys, AWS access keys, GitHub tokens);
       - actionlint, when installed.
-  * pipeline hygiene, Jenkins (Jenkinsfile, *.Jenkinsfile, jenkins/**/*.groovy):
-      - declarative `pipeline { ... }`;
-      - a `timeout(` in options;
-      - no secret-looking literals.
-  * gates (docs/testing/gates.json, owned by test-architect): each gate is valid, and every required
-    gate is wired into a pipeline of its stage: a step or stage named `gate:<id>`.
-      GitHub Actions stage of a workflow, from its triggers: pull_request -> pre-merge, push -> post-merge,
-      schedule -> nightly, release / tags -> release. Jenkins: `changeRequest()` -> pre-merge,
-      `branch 'main'` -> post-merge, `cron(` -> nightly, `tag` -> release; no condition -> every stage.
+  * pipeline hygiene, Jenkins (Jenkinsfile, *.Jenkinsfile, jenkins/**): declarative `pipeline { }` with a
+    `timeout(...)`; no secret-looking literals.
+  * gates (docs/testing/gates.json, owned by test-architect): each gate is valid, and every required gate
+    is wired at its stage, as a step or stage named `gate:<id>`.
+      GitHub Actions: a workflow's stages come from its `on:` triggers: pull_request(_target) -> pre-merge,
+      push with branches (or no filter) -> post-merge, push with tags / release -> release,
+      schedule -> nightly. A reusable workflow (`on: workflow_call`) gets the stages of every workflow that
+      calls it (`jobs.<id>.uses: ./.github/workflows/<file>`), transitively.
+      Jenkins: per `stage('gate:<id>')`, from its `when { }`: changeRequest() -> pre-merge,
+      branch 'main' -> post-merge, buildingTag() / tag -> release; no `when` -> every stage the pipeline
+      runs at (nightly only if the pipeline has a cron trigger).
 
 Usage:
   python tools/ci/ci_check.py [--root DIR] [--strict]      # exit 1 on errors (and warnings with --strict)
@@ -44,17 +47,21 @@ SECRET_PATTERNS = [
     (r"-----BEGIN [A-Z ]*PRIVATE KEY-----", "private key"),
     (r"\bAKIA[0-9A-Z]{16}\b", "AWS access key id"),
     (r"\bgh[pousr]_[A-Za-z0-9]{36,}\b", "GitHub token"),
+    (r"\bgithub_pat_[A-Za-z0-9_]{60,}\b", "GitHub fine-grained token"),
 ]
 SHA = re.compile(r"^[0-9a-f]{40}$")
+GATE_NAME = re.compile(r"gate:([a-z0-9][a-z0-9-]*)")
+LOCAL_CALL = re.compile(r"^\s+uses:\s*['\"]?\./\.github/workflows/([\w.-]+)", re.M)
 
 
 @dataclass
 class Pipeline:
     path: Path
-    kind: str                     # "github" | "jenkins"
+    kind: str                                   # "github" | "jenkins"
     text: str
     stages: set[str] = field(default_factory=set)
-    gates: set[str] = field(default_factory=set)
+    triggers: dict[str, str] = field(default_factory=dict)          # github: event -> its sub-block
+    gate_stages: dict[str, set[str]] = field(default_factory=dict)  # gate id -> stages it runs at
 
 
 @dataclass
@@ -64,6 +71,149 @@ class Report:
     notes: list[str] = field(default_factory=list)
 
 
+# --------------------------------------------------------------------------- YAML-ish helpers
+
+def strip_comments(text: str) -> str:
+    out = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            out.append("")
+            continue
+        out.append(re.sub(r"\s+#.*$", "", line))
+    return "\n".join(out) + "\n"
+
+
+def indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def block(lines: list[str], start: int) -> list[str]:
+    """Lines belonging to the key on line `start` (more indented than it), blank lines included."""
+    base, out = indent(lines[start]), []
+    for line in lines[start + 1:]:
+        if line.strip() and indent(line) <= base:
+            break
+        out.append(line)
+    return out
+
+
+def child_keys(lines: list[str]) -> list[tuple[str, int]]:
+    """(key, index) of the first-level keys in a block."""
+    body = [(i, ln) for i, ln in enumerate(lines) if ln.strip()]
+    if not body:
+        return []
+    level = min(indent(ln) for _, ln in body)
+    return [(m.group(1), i) for i, ln in body
+            if indent(ln) == level and (m := re.match(r"\s*-?\s*['\"]?([\w-]+)['\"]?\s*:", ln))]
+
+
+def top_key(lines: list[str], *names: str) -> int | None:
+    for i, ln in enumerate(lines):
+        if re.match(rf"^(?:{'|'.join(map(re.escape, names))}):", ln):
+            return i
+    return None
+
+
+# ------------------------------------------------------------------------------- GitHub
+
+def github_triggers(text: str) -> dict[str, str]:
+    """Event name -> the text of its configuration (empty when it has none)."""
+    lines = strip_comments(text).splitlines()
+    i = top_key(lines, "on", '"on"', "'on'")
+    if i is None:
+        return {}
+    inline = lines[i].split(":", 1)[1].strip()
+    if inline:  # on: push   /   on: [push, pull_request]
+        return {e: "" for e in re.findall(r"[\w-]+", inline)}
+    sub = block(lines, i)
+    return {name: "\n".join(block(sub, j)) for name, j in child_keys(sub)}
+
+
+def github_stages(triggers: dict[str, str]) -> set[str]:
+    stages = set()
+    if "pull_request" in triggers or "pull_request_target" in triggers:
+        stages.add("pre-merge")
+    if "push" in triggers:
+        keys = {k for k, _ in child_keys(triggers["push"].splitlines())}
+        if keys & {"branches", "branches-ignore"} or not keys & {"tags"}:
+            stages.add("post-merge")
+        if "tags" in keys:
+            stages.add("release")
+    if "schedule" in triggers:
+        stages.add("nightly")
+    if "release" in triggers:
+        stages.add("release")
+    return stages
+
+
+def github_jobs(text: str) -> list[tuple[str, list[str]]]:
+    lines = strip_comments(text).splitlines()
+    i = top_key(lines, "jobs")
+    if i is None:
+        return []
+    sub = block(lines, i)
+    return [(name, block(sub, j)) for name, j in child_keys(sub)]
+
+
+def permission_problems(text: str) -> list[str]:
+    lines = strip_comments(text).splitlines()
+    i = top_key(lines, "permissions")
+    if i is None:
+        return ["no top-level `permissions:`; set least privilege (e.g. contents: read)"]
+    inline = lines[i].split(":", 1)[1].strip()
+    justified = re.search(r"ci-check: allow write[ \t]+\S+", text)  # the reason on the same line
+    if inline == "write-all":
+        return ["`permissions: write-all` gives the token every write scope; list the scopes you need"]
+    writes = [ln.strip() for ln in block(lines, i) if re.search(r":\s*write\b", ln)]
+    if writes and not justified:
+        return [f"top-level write scope ({', '.join(writes)}); grant writes per job, or add "
+                "`# ci-check: allow write <reason>`"]
+    return []
+
+
+# ------------------------------------------------------------------------------ Jenkins
+
+def brace_block(text: str, start: int) -> str:
+    """Text from the first `{` at or after `start` to its matching `}`."""
+    open_at = text.find("{", start)
+    if open_at < 0:
+        return ""
+    depth = 0
+    for k in range(open_at, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[k], 0)
+        if depth == 0:
+            return text[open_at:k + 1]
+    return text[open_at:]
+
+
+def when_stages(when: str) -> set[str]:
+    stages = set()
+    if "changeRequest()" in when:
+        stages.add("pre-merge")
+    if re.search(r"branch\s*\(?\s*['\"]main['\"]", when):
+        stages.add("post-merge")
+    if re.search(r"buildingTag\(\)|\btag\s*\(?\s*['\"]", when):
+        stages.add("release")
+    return stages
+
+
+def jenkins_pipeline_stages(text: str) -> set[str]:
+    m = re.search(r"\btriggers\s*\{", text)
+    nightly = bool(m and "cron(" in brace_block(text, m.start()))
+    return {"pre-merge", "post-merge", "release"} | ({"nightly"} if nightly else set())
+
+
+def jenkins_gate_stages(text: str) -> dict[str, set[str]]:
+    default = jenkins_pipeline_stages(text)
+    out = {}
+    for m in re.finditer(r"stage\s*\(\s*['\"]gate:([a-z0-9][a-z0-9-]*)['\"]\s*\)", text):
+        body = brace_block(text, m.end())
+        w = re.search(r"\bwhen\s*\{", body)
+        stages = when_stages(brace_block(body, w.start())) if w else set()
+        out[m.group(1)] = stages or default
+    return out
+
+
 # ----------------------------------------------------------------------------- discovery
 
 def find_pipelines(root: Path) -> list[Pipeline]:
@@ -71,57 +221,38 @@ def find_pipelines(root: Path) -> list[Pipeline]:
     wf = root / ".github" / "workflows"
     if wf.is_dir():
         for p in sorted(list(wf.glob("*.yml")) + list(wf.glob("*.yaml"))):
-            found.append(Pipeline(p, "github", p.read_text(encoding="utf-8", errors="replace")))
-    jenkins = {p for p in root.glob("Jenkinsfile")} | set(root.glob("*.Jenkinsfile"))
+            text = p.read_text(encoding="utf-8", errors="replace")
+            pl = Pipeline(p, "github", text, triggers=github_triggers(text))
+            pl.stages = github_stages(pl.triggers)
+            found.append(pl)
+    jenkins = set(root.glob("Jenkinsfile")) | set(root.glob("*.Jenkinsfile"))
     if (root / "jenkins").is_dir():
-        jenkins |= set((root / "jenkins").rglob("*.groovy")) | set((root / "jenkins").rglob("Jenkinsfile*"))
+        jenkins |= set((root / "jenkins").rglob("Jenkinsfile*"))
     for p in sorted(jenkins):
-        found.append(Pipeline(p, "jenkins", p.read_text(encoding="utf-8", errors="replace")))
+        text = p.read_text(encoding="utf-8", errors="replace")
+        pl = Pipeline(p, "jenkins", text)
+        pl.gate_stages = jenkins_gate_stages(text)
+        pl.stages = set().union(*pl.gate_stages.values()) if pl.gate_stages else jenkins_pipeline_stages(text)
+        found.append(pl)
+    inherit_reusable_stages(found)
     for pl in found:
-        pl.stages = github_stages(pl.text) if pl.kind == "github" else jenkins_stages(pl.text)
-        pl.gates = set(re.findall(r"gate:([a-z0-9][a-z0-9-]*)", pl.text))
+        if pl.kind == "github":
+            pl.gate_stages = {g: set(pl.stages) for g in GATE_NAME.findall(pl.text)}
     return found
 
 
-def strip_comments(text: str) -> str:
-    return "\n".join(line.split(" #")[0] if not line.lstrip().startswith("#") else "" for line in text.splitlines())
-
-
-def github_on_block(text: str) -> str:
-    """The `on:` trigger section (inline value or indented block)."""
-    m = re.search(r"^(?:on|\"on\"|'on'):[ \t]*(.*)(?:\n((?:[ \t]+.*\n?|[ \t]*\n)*))?", strip_comments(text), re.M)
-    return (m.group(1) + "\n" + (m.group(2) or "")) if m else ""
-
-
-def github_stages(text: str) -> set[str]:
-    on = github_on_block(text)
-    stages = set()
-    if re.search(r"\bpull_request(_target)?\b", on):
-        stages.add("pre-merge")
-    if re.search(r"\bpush\b", on):  # approximate: `branches` / `tags` anywhere in the trigger block
-        has_tags, has_branches = bool(re.search(r"\btags\b", on)), bool(re.search(r"\bbranches\b", on))
-        if has_branches or not has_tags:
-            stages.add("post-merge")
-        if has_tags:
-            stages.add("release")
-    if re.search(r"\bschedule\b", on):
-        stages.add("nightly")
-    if re.search(r"\brelease\b", on):
-        stages.add("release")
-    return stages
-
-
-def jenkins_stages(text: str) -> set[str]:
-    stages = set()
-    if "changeRequest()" in text:
-        stages.add("pre-merge")
-    if re.search(r"branch\s+['\"]main['\"]", text):
-        stages.add("post-merge")
-    if "cron(" in text:
-        stages.add("nightly")
-    if re.search(r"\btag\b|buildingTag\(\)", text):
-        stages.add("release")
-    return stages or set(STAGES)  # no condition: runs for every build
+def inherit_reusable_stages(pipelines: list[Pipeline]) -> None:
+    """A reusable workflow runs at every stage of the workflows that call it (to a fixed point)."""
+    by_name = {p.path.name: p for p in pipelines if p.kind == "github"}
+    changed = True
+    while changed:
+        changed = False
+        for caller in by_name.values():
+            for name in LOCAL_CALL.findall(strip_comments(caller.text)):
+                callee = by_name.get(name)
+                if callee and not caller.stages <= callee.stages:
+                    callee.stages |= caller.stages
+                    changed = True
 
 
 # ----------------------------------------------------------------------------- hygiene
@@ -133,30 +264,31 @@ def check_secrets(pl: Pipeline, rep: Report) -> None:
 
 
 def check_github(pl: Pipeline, rep: Report) -> None:
-    text = strip_comments(pl.text)
-    if not re.search(r"^permissions:", text, re.M):
-        rep.errors.append(f"{rel(pl)}: no top-level `permissions:`; set least privilege (e.g. contents: read)")
-    jobs = len(re.findall(r"^\s+runs-on:", text, re.M))
-    timeouts = len(re.findall(r"^\s+timeout-minutes:", text, re.M))
-    if jobs and timeouts < jobs:
-        rep.errors.append(f"{rel(pl)}: {jobs - timeouts} job(s) without `timeout-minutes:`")
-    for ref in re.findall(r"^\s*(?:-\s*)?uses:\s*['\"]?([^'\"\s]+)", text, re.M):
+    rep.errors += [f"{rel(pl)}: {p}" for p in permission_problems(pl.text)]
+    for name, body in github_jobs(pl.text):
+        props = {k for k, _ in child_keys(body)}
+        if "uses" in props:      # a reusable-workflow call: the callee's jobs carry the timeouts
+            continue
+        if "timeout-minutes" not in props:
+            rep.errors.append(f"{rel(pl)}: job `{name}` has no job-level `timeout-minutes:`")
+    for ref in re.findall(r"^\s*(?:-\s*)?uses:\s*['\"]?([^'\"\s]+)", strip_comments(pl.text), re.M):
         if ref.startswith(("./", "docker://")):
             continue
         version = ref.rsplit("@", 1)[1] if "@" in ref else ""
         if not SHA.match(version):
             rep.errors.append(f"{rel(pl)}: `{ref}` is not pinned to a full commit SHA (use owner/repo@<sha> # vX)")
-    if "pull_request_target" in text and "ci-check: allow pull_request_target" not in pl.text:
+    if "pull_request_target" in pl.triggers and not re.search(r"ci-check: allow pull_request_target[ \t]+\S+", pl.text):
         rep.errors.append(f"{rel(pl)}: `pull_request_target` runs untrusted code with secrets; add "
                           "`# ci-check: allow pull_request_target <reason>` only after review")
-    if not pl.stages:
-        rep.warnings.append(f"{rel(pl)}: no pull_request, push, schedule or release trigger; it only runs by hand")
+    if not pl.stages and set(pl.triggers) != {"workflow_call"}:
+        rep.warnings.append(f"{rel(pl)}: no pull_request, push, schedule or release trigger, and no caller; "
+                            "it only runs by hand")
 
 
 def check_jenkins(pl: Pipeline, rep: Report) -> None:
-    if not re.search(r"^\s*pipeline\s*\{", pl.text, re.M) and pl.path.suffix != ".groovy":
+    if not re.search(r"^\s*pipeline\s*\{", pl.text, re.M):
         rep.errors.append(f"{rel(pl)}: not a declarative `pipeline {{ ... }}`")
-    if pl.path.suffix != ".groovy" and "timeout(" not in pl.text:
+    if "timeout(" not in pl.text:
         rep.errors.append(f"{rel(pl)}: no `timeout(...)` in options; a stuck build would hold an agent forever")
 
 
@@ -168,7 +300,11 @@ def actionlint(root: Path, pipelines: list[Pipeline], rep: Report) -> None:
     if not tool:
         rep.notes.append("actionlint not installed: GitHub workflow syntax not checked (install it for full checks)")
         return
-    r = subprocess.run([tool, *files], cwd=root, capture_output=True, text=True, timeout=120)
+    try:
+        r = subprocess.run([tool, *files], cwd=root, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        rep.errors.append(f"actionlint could not run: {exc}")
+        return
     if r.returncode != 0:
         rep.errors += [f"actionlint: {line}" for line in (r.stdout + r.stderr).strip().splitlines()]
 
@@ -216,18 +352,18 @@ def load_gates(root: Path, rep: Report) -> list[dict]:
 def check_gates(gates: list[dict], pipelines: list[Pipeline], rep: Report) -> list[tuple[dict, list[str]]]:
     wiring = []
     for g in gates:
-        where = [rel(p) for p in pipelines if g["id"] in p.gates and g["stage"] in p.stages]
+        where = [rel(p) for p in pipelines if g["stage"] in p.gate_stages.get(g["id"], set())]
         wiring.append((g, where))
         if where:
             continue
-        elsewhere = [rel(p) for p in pipelines if g["id"] in p.gates]
-        msg = (f"gate {g['id']} ({g['stage']}) is wired only in {', '.join(elsewhere)}, which doesn't run at "
+        elsewhere = [rel(p) for p in pipelines if g["id"] in p.gate_stages]
+        msg = (f"gate {g['id']} ({g['stage']}) is wired only in {', '.join(elsewhere)}, where it doesn't run at "
                f"{g['stage']}" if elsewhere else f"gate {g['id']} ({g['stage']}) is not wired: add a step or stage "
                f"named `gate:{g['id']}` running `{g.get('command', '')}`")
         (rep.errors if g.get("required") else rep.warnings).append(msg)
     known = {g["id"] for g in gates}
     for p in pipelines:
-        for gid in sorted(p.gates - known):
+        for gid in sorted(set(p.gate_stages) - known):
             rep.warnings.append(f"{rel(p)}: `gate:{gid}` is not in {GATES.as_posix()} (ask test-architect)")
     return wiring
 
@@ -274,7 +410,8 @@ def main(argv: list[str] | None = None) -> int:
             req = "required" if g.get("required") else "optional"
             print(f"{g['id']:<20} {g['stage']:<11} {req:<9} {', '.join(where) or 'NOT WIRED'}")
         return 0
-    print(f"pipelines: {len(pipelines)} ({', '.join(rel(p) + ' [' + ','.join(sorted(p.stages)) + ']' for p in pipelines) or 'none'})")
+    listed = ", ".join(f"{rel(p)} [{','.join(sorted(p.stages)) or 'manual'}]" for p in pipelines) or "none"
+    print(f"pipelines: {len(pipelines)} ({listed})")
     for title, items in (("error", rep.errors), ("warning", rep.warnings), ("note", rep.notes)):
         for item in items:
             print(f"{title}: {item}")
