@@ -484,6 +484,54 @@ class CiCheckTests(unittest.TestCase):
             rep = ci_check.run_checks(self.root)[0]
         self.assertTrue(any(e.startswith("actionlint could not run") for e in rep.errors))
 
+    def test_lists_at_the_keys_own_indent(self):
+        text = textwrap.dedent("""
+            on:
+              push:
+                branches:
+                - main
+            jobs:
+              guard:
+                if: github.actor != 'bot'
+                steps:
+                - run: true
+              it:
+                needs:
+                - guard
+                steps:
+                - name: gate:it
+                  run: make it
+              docs:
+                steps:
+                - name: gate:docs
+                  if: always()
+                  run: make docs
+                - name: gate:unit
+                  run: make unit
+            """)
+        self.assertEqual(ci_check.github_stages(ci_check.github_triggers(text)), {"post-merge"})
+        self.assertEqual(ci_check.github_gates(text), ({"unit"}, {"it", "docs"}))
+
+    def test_groovy_strings_are_not_comments(self):
+        text = textwrap.dedent("""
+            pipeline {
+              agent any
+              options { timeout(time: 30, unit: 'MINUTES') }
+              stages {
+                stage('clean') { steps { sh 'rm -rf dist/*' } }
+                stage('checks') {
+                  when { branch 'develop' }
+                  stages { stage('gate:it') { steps { sh 'make it' } } }
+                }
+                stage('lint') { steps { sh 'eslint "src/**/*.js"'; sh "curl http://x/y" } }
+              }
+            }
+            """)
+        unclear = []
+        self.assertEqual(ci_check.jenkins_gate_stages(text, unclear), {"it": set()})
+        self.assertEqual(unclear, ["it"])
+        self.assertIn("timeout(", ci_check.strip_groovy_comments(text))
+
     def test_gates_command_reports_a_broken_gates_file(self):
         self.write("docs/testing/gates.json", "{not json")
         code, out = self.run_main("gates")

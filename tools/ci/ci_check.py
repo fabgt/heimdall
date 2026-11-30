@@ -97,10 +97,15 @@ def indent(line: str) -> int:
 
 
 def block(lines: list[str], start: int) -> list[str]:
-    """Lines belonging to the key on line `start` (more indented than it), blank lines included."""
+    """Lines belonging to the key on line `start` (more indented than it), blank lines included. A sequence
+    may also sit at the key's own indent (`steps:` then `- name: ...`), unless the key is itself a list item."""
     base, out = indent(lines[start]), []
+    same_indent_seq = not lines[start].lstrip().startswith("-")
     for line in lines[start + 1:]:
         if line.strip() and indent(line) <= base:
+            if same_indent_seq and indent(line) == base and re.match(r"\s*-(\s|$)", line):
+                out.append(line)
+                continue
             break
         out.append(line)
     return out
@@ -325,9 +330,16 @@ def when_stages(when: str) -> set[str]:
     return set()
 
 
+GROOVY_TOKENS = re.compile(r"""'''.*?'''|\"\"\".*?\"\"\"|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|/\*.*?\*/|//[^\n]*""",
+                           re.S)
+
+
 def strip_groovy_comments(text: str) -> str:
-    text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group().count("\n"), text, flags=re.S)
-    return re.sub(r"(^|\s)//.*$", r"\1", text, flags=re.M)  # `//` after a space: not `http://`
+    """Drop // and /* */ comments; strings (where `dist/*` or `http://` are not comments) are kept."""
+    def keep(m: re.Match) -> str:
+        tok = m.group()
+        return "\n" * tok.count("\n") if tok.startswith("/") else tok
+    return GROOVY_TOKENS.sub(keep, text)
 
 
 def own_when(stage_body: str) -> str | None:

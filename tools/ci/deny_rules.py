@@ -11,8 +11,9 @@ The rules are a guardrail against mistakes, not a sandbox. They block:
 
 Matching is case-sensitive for Bash and not for PowerShell (checked live, 2026-11-30). In Git Bash on
 Windows `CURL` still runs curl, so Bash rules list the common spellings; arbitrary mixed case is not covered.
-Jenkins paths match on any host, so e.g. `curl http://localhost:8000/enabled` is denied too: an accepted
-trade-off, since the Jenkins host isn't known here.
+Jenkins paths match on any host, so e.g. `curl http://localhost:8000/enabled` is denied too, and so is any
+command with a word ending in irm/iwr before such a path (`echo confirm .../credentials`): accepted
+trade-offs, since the Jenkins host isn't known here.
 
 The script only adds: it owns exactly the rules it generates, and never removes a rule from settings.json
 (hand-written rules stay, before the generated ones). Removing a rule is a human's decision, by hand.
@@ -65,7 +66,7 @@ def rules() -> list[str]:
                      f"gh api {flag}*"]
         body += [f"*jenkins-cli*{verb}*" for verb in JENKINS_CLI]
         for client in CLIENTS[tool]:
-            sep = " " if client in ("iwr", "irm") else ""  # `iwr ` so words like "fiwr" don't match
+            sep = " " if client in ("iwr", "irm") else ""  # `irm ` so "irmx" doesn't match ("confirm " still does)
             body += [f"*{client}{sep}*{host}*" for host in GITHUB_HOSTS]
             body += [f"*{client}{sep}*{path}*" for path in JENKINS_PATHS]
         out += [f"{tool}({b})" for b in dict.fromkeys(body)]
