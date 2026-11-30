@@ -9,7 +9,7 @@ verify: code-reviewer
 milestone: 
 requirements: 
 brief: docs/design/sandbox-tapo-viewer-person-detection.md
-depends: T-0007
+depends: T-0007, T-0013
 ---
 
 ## Context

@@ -38,7 +38,7 @@ TODO: update once the first services exist.
 | Task | Command |
 |---|---|
 | Set up dev environment | TODO |
-| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests`, `-s tools/tasks/tests`, `-s tools/ci/tests`, `-s .claude/skills/agents-map/tests`, and `-s tools/design/tests` once it exists |
+| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests`, `-s tools/tasks/tests`, `-s tools/ci/tests`, `-s .claude/skills/agents-map/tests`, and `-s tools/design/tests` once it exists. Sandbox: `python -m unittest discover -s sandbox/tapo-viewer/tests` and `node --test sandbox/tapo-viewer/tests/` |
 | Test one service | TODO |
 | Lint / format / type check | TODO |
 | Build a service image | TODO |
@@ -118,6 +118,7 @@ Prices are the published API rates as of 2026-11. With a subscription the same r
 4. **Expand and validate:** finish the work, run the tests and checks listed above, and report the results honestly, including failures.
 5. **Look for a skill or agent first:** if `.claude/skills/` has one for the task, follow it. For application design, scaling and milestone targets, use the `system-architect` agent. For infrastructure and deployment design, use the `infra-architect` agent (`.claude/agents/`). They agree through briefs in `docs/design/briefs/`. `test-architect` rules and plans testing (unit, integration, SIL); `senior-developer` implements and `senior-tester` builds the tests and verifies. Work moves between agents as tasks on the board (`docs/tasks/`); `ci-engineer` builds and maintains the CI pipelines and wires the gates test-architect defines; the `team-leader` agent keeps the kanban board (`docs/tasks/BOARD.md`) current and says which agent to run next.
 6. **After committing:** each commit is triaged (rules, else `commit-triage` on Sonnet) as "OK to merge" or "deeper review recommended". The `code-reviewer` agent (Opus) reviews before each push, unless all commits were triaged trivial. **A critical finding blocks the push.** Fix it, or override deliberately with `REVIEW_BLOCK=0`. Read `.reviews/latest.html`, answer its questions, and address `major` findings before merging. Never commit `.reviews/`.
+7. **Before committing:** the `pre-commit` hook (`.githooks/secrets_check.py`) blocks a commit when staged content contains a value (6+ characters) from the repo-root `.env` or another gitignored `.env*` file. It prints only key names and paths and changes nothing. Files over 1 MiB are listed as skipped. Without Python 3.9+ it prints a notice and lets the commit through. For a false positive, commit with `SECRETS_CHECK=0`.
 
 ## Stop and ask a human when
 

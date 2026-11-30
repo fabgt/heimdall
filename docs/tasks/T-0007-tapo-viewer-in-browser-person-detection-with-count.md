@@ -2,7 +2,7 @@
 id: T-0007
 title: Tapo viewer: in-browser person detection with counter
 owner: senior-developer
-status: open
+status: done
 priority: P2
 from: system-architect
 verify: senior-tester
@@ -34,4 +34,5 @@ Node is not installed: no node:test suite in this task, people.js logic is cover
 
 ## Result
 
-<Filled in by the owner when done: what changed (files, commits), how it was verified, follow-up tasks created.>
+Added static/people.js (filterPersons, median, createCounter), GET /static/people.js route (exact-match, JS MIME, Host check, no CSP), index.html counter UI + overlay boxes + 'Show boxes' + fallback in a separate module script with own try/catch, pinned CDN scripts with SRI. Tests: tests/test_server.py (StaticTests, IndexPageTests) 69 unittest pass; tests/people.test.mjs 7 node:test pass (node v26.13.1). Versions: tfjs 4.22.0, coco-ssd 2.2.3 (jsDelivr latest tags 2026-11-30); SRI sha384 computed from files fetched from the pinned jsDelivr URLs, in README. Model origin from coco-ssd source: https://storage.googleapis.com/tfjs-models/savedmodel/ssdlite_mobilenet_v2/model.json; NOT confirmed in a browser (redirects/other origins): to confirm in T-0008. Not done: no browser run of the page (UI untested visually). Not committed.
+Verified by senior-tester 2026-11-30. unittest 69 OK; node --test 7/7 pass. SRI re-downloaded from the exact index.html URLs: both sha384 match index.html and README. Route exact-match, JS MIME, Host 403, no CSP, traversal 404 (tested). people.js matches design; detection code isolated (own module script + try/catch, no fetch/XHR/storage). For T-0008 (needs browser): real counts, overlay alignment at resize, model origin in DevTools, CDN-blocked fallback, SRI-mismatch onerror path, MJPEG img.complete behaviour for the no-video check.
