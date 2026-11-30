@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tapo viewer (sandbox)</title>
+<style>
+body{font-family:sans-serif;background:#111;color:#eee;margin:0;padding:1rem;text-align:center}
+#video{max-width:100%;max-height:70vh;background:#000;min-height:120px}
+#banner{padding:.5rem;margin:.5rem auto;max-width:640px;border-radius:4px;background:#2a2a2a}
+#banner.err{background:#7a1f1f}
+.pad{display:grid;grid-template-columns:repeat(3,4rem);grid-gap:.4rem;justify-content:center;margin:1rem auto}
+button{font-size:1.4rem;padding:.6rem;cursor:pointer}
+</style></head><body>
+<h1>Tapo viewer</h1>
+<div id="banner">Checking status...</div>
+<img id="video" alt="live video">
+<div class="pad">
+<span></span><button data-d="up" title="Up">&uarr;</button><span></span>
+<button data-d="left" title="Left">&larr;</button><button data-d="stop" title="Stop">&#9632;</button><button data-d="right" title="Right">&rarr;</button>
+<span></span><button data-d="down" title="Down">&darr;</button><button data-d="home" title="Home">&#8962;</button>
+</div>
+<script>
+const MSG={ffmpeg_missing:"ffmpeg is not installed or not on PATH.",camera_unreachable:"Camera unreachable. Check TAPO_HOST and the network.",
+auth_failed:"Authentication failed. Check TAPO_USER / TAPO_PASSWORD and the camera account in the Tapo app.",
+not_configured:"Not configured. Fill TAPO_HOST, TAPO_USER, TAPO_PASSWORD in .env.",unsupported:"Not supported by this camera.",
+ptz_error:"PTZ command failed.",unreachable:"Camera unreachable."};
+const banner=document.getElementById("banner"),img=document.getElementById("video");
+function show(code,ok){banner.className=ok?"":"err";banner.textContent=ok||MSG[code]||code;}
+async function status(){
+  try{const s=await (await fetch("/api/status")).json();
+    if(!s.configured)return show("not_configured");
+    if(!s.ffmpeg)return show("ffmpeg_missing");
+    if(!s.camera_reachable)return show("camera_unreachable");
+    if(s.ptz==="auth_failed")return show("auth_failed");
+    show(null,"Connected ("+s.stream+"), PTZ: "+s.ptz);
+  }catch(e){show("Server not reachable");}
+}
+async function ptz(d){
+  const r=await fetch("/api/ptz",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({direction:d})});
+  if(!r.ok){const j=await r.json().catch(()=>({}));show(j.error||"error");}
+}
+document.querySelectorAll("button").forEach(b=>b.onclick=()=>ptz(b.dataset.d));
+const keys={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right"," ":"stop"};
+document.addEventListener("keydown",e=>{if(keys[e.key]&&!e.repeat){e.preventDefault();ptz(keys[e.key]);}});
+img.onerror=()=>{fetch("/stream.mjpg").then(r=>r.ok?null:r.json()).then(j=>{if(j)show(j.error);}).catch(()=>{});};
+img.src="/stream.mjpg";
+status();setInterval(status,10000);
+</script></body></html>
