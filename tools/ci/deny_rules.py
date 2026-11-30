@@ -18,7 +18,7 @@ The script only adds: it owns exactly the rules it generates, and never removes 
 (hand-written rules stay, before the generated ones). Removing a rule is a human's decision, by hand.
 
 Usage:
-  python tools/ci/deny_rules.py           # exit 1 if a generated rule is missing or out of place
+  python tools/ci/deny_rules.py           # exit 1 if a generated rule is missing (order is ignored)
   python tools/ci/deny_rules.py --write   # add the missing rules (and move the generated ones to the end)
 """
 
@@ -80,19 +80,19 @@ def merged(deny: list[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--write", action="store_true", help="rewrite the CI rules in settings.json")
+    ap.add_argument("--write", action="store_true",
+                    help="add missing CI rules (generated ones last); never removes a rule")
     ap.add_argument("--settings", type=Path, default=SETTINGS)
     a = ap.parse_args(argv)
     data = json.loads(a.settings.read_text(encoding="utf-8"))
     deny = data.setdefault("permissions", {}).setdefault("deny", [])
     want = merged(deny)
-    if deny == want:
-        print(f"OK: {len(rules())} CI deny rules up to date")
+    missing = [r for r in want if r not in deny]
+    if not missing and (not a.write or deny == want):  # order doesn't matter for checking
+        print(f"OK: {len(rules())} CI deny rules present")
         return 0
     if not a.write:
-        missing = [r for r in want if r not in deny]
-        print(f"settings.json CI deny rules differ: {len(missing)} missing"
-              f"{', the rest out of order' if not missing else ''}; run with --write")
+        print(f"settings.json lacks {len(missing)} CI deny rules; run python tools/ci/deny_rules.py --write")
         for r in missing[:20]:
             print(f"  missing: {r}")
         return 1

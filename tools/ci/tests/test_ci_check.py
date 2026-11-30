@@ -252,6 +252,8 @@ class CiCheckTests(unittest.TestCase):
         self.assertIn("gate it (post-merge) is wired only in", errors)    # needs a job with an if
         self.assertIn("gate lib (post-merge) is wired only in", errors)   # called from a job with an if
         self.assertTrue(any("`pull_request` has a paths filter" in w for w in rep.warnings), rep.warnings)
+        self.assertTrue(any("job `call` calls lib.yml under an `if:`" in w for w in rep.warnings), rep.warnings)
+        self.assertEqual(ci_check.github_stages({"push": "tags: ['v*']\npaths: ['src/**']"}), {"release"})
         self.assertEqual(ci_check.github_stages({"pull_request": "types: [closed]"}), set())
         self.assertEqual(ci_check.github_stages({"pull_request": "types: [opened, synchronize, labeled]"}),
                          {"pre-merge"})

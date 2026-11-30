@@ -194,12 +194,13 @@ def github_stages(triggers: dict[str, str]) -> set[str]:
     stages = set()
     if any(e in triggers and runs_for_main(triggers[e]) and not partial_trigger(e, triggers[e]) for e in PR_EVENTS):
         stages.add("pre-merge")
-    if "push" in triggers and not partial_trigger("push", triggers["push"]):
+    if "push" in triggers:
         keys = {k for k, _ in child_keys(triggers["push"].splitlines())}
         branch_filter = keys & {"branches", "branches-ignore"}
-        if (branch_filter or "tags" not in keys) and runs_for_main(triggers["push"]):
+        if (branch_filter or "tags" not in keys) and runs_for_main(triggers["push"]) \
+                and not partial_trigger("push", triggers["push"]):
             stages.add("post-merge")
-        if "tags" in keys:
+        if "tags" in keys:  # GitHub doesn't apply paths filters to tag pushes
             stages.add("release")
     if "schedule" in triggers:
         stages.add("nightly")
@@ -375,7 +376,7 @@ def jenkins_gate_stages(text: str, unclear: list[str] | None = None) -> dict[str
 
 # ----------------------------------------------------------------------------- discovery
 
-def find_pipelines(root: Path) -> list[Pipeline]:
+def find_pipelines(root: Path, rep: Report | None = None) -> list[Pipeline]:
     found = []
     wf = root / ".github" / "workflows"
     if wf.is_dir():
@@ -396,21 +397,27 @@ def find_pipelines(root: Path) -> list[Pipeline]:
         pl.stages = (set().union(*pl.gate_stages.values()) if pl.gate_stages
                      else jenkins_pipeline_stages(strip_groovy_comments(text)))
         found.append(pl)
-    inherit_reusable_stages(found)
+    inherit_reusable_stages(found, rep)
     for pl in found:
         if pl.kind == "github":
             pl.gate_stages = {g: set(pl.stages) for g in pl.sure_gates} | {g: set() for g in pl.unclear}
     return found
 
 
-def inherit_reusable_stages(pipelines: list[Pipeline]) -> None:
+def inherit_reusable_stages(pipelines: list[Pipeline], rep: Report | None = None) -> None:
     """A reusable workflow runs at every stage of the workflows that call it (to a fixed point)."""
     by_name = {p.path.name: p for p in pipelines if p.kind == "github"}
     calls = {}  # caller -> callees from jobs that always run (a call from a skippable job passes no stage)
     for caller in by_name.values():
         skippable = conditional_jobs(caller.text)
-        calls[caller.path.name] = [n for job, body in github_jobs(caller.text) if job not in skippable
-                                   for n in LOCAL_CALL.findall("\n".join(body))]
+        calls[caller.path.name] = []
+        for job, body in github_jobs(caller.text):
+            for n in LOCAL_CALL.findall("\n".join(body)):
+                if job not in skippable:
+                    calls[caller.path.name].append(n)
+                elif rep is not None:
+                    rep.warnings.append(f"{rel(caller)}: job `{job}` calls {n} under an `if:` (or needs such a job); "
+                                        f"{n}'s gates get no stage from it")
     changed = True
     while changed:
         changed = False
@@ -565,7 +572,7 @@ def rel(pl: Pipeline) -> str:
 def run_checks(root: Path) -> tuple[Report, list[Pipeline], list[tuple[dict, list[str]]]]:
     _ROOT_FOR_REL[0] = root
     rep = Report()
-    pipelines = find_pipelines(root)
+    pipelines = find_pipelines(root, rep)
     if not pipelines:
         rep.notes.append("no pipelines yet (.github/workflows/ or Jenkinsfile)")
     for pl in pipelines:
