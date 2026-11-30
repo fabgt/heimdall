@@ -15,11 +15,13 @@ flowchart LR
     TA -->|tests, simulators, SIL| TEST[senior-tester]
     TA -->|test hooks, unit gaps| DEV
     TA -->|test environments| IA
+    TA -->|gates to wire| CI[ci-engineer]
+    CI -->|flaky or slow gate| TA
     IA -->|chart / config changes| DEV
     DEV -->|review| TEST
     TEST -->|bug + failing test| DEV
     DEV & TEST & IA -->|design gap| SA
-    TL[team-leader] -.->|priorities, owners, order| SA & TA & IA & DEV & TEST
+    TL[team-leader] -.->|priorities, owners, order| SA & TA & IA & CI & DEV & TEST
 ```
 
 Typical flow: a design brief is agreed → system-architect splits it into product and platform tasks, and test-architect plans how the milestone is proven and creates the test tasks → each agent runs its next task → implementation tasks go to `review` → senior-tester (or code-reviewer) verifies → `done`. The team-leader keeps the board current and says which agent to run next; it doesn't create or close tasks.
@@ -51,7 +53,7 @@ No agent closes its own work. Every task has a verifier, chosen from the owner u
 | Owner | Verifier (default) | How it gets closed |
 |---|---|---|
 | senior-developer | senior-tester | The tester checks the acceptance criteria, then `set --status done --as senior-tester`, or sends it back to `open`. |
-| infra-architect, system-architect, test-architect, senior-tester | code-reviewer | The pre-push review gets the criteria of every task in `review` that the pushed commits mention (`T-NNNN`). No critical or major finding and criteria met: `done`. Otherwise back to `open`, with the reason in the task's Result. Commit the updated `docs/tasks/` files afterwards. |
+| infra-architect, system-architect, test-architect, ci-engineer, senior-tester | code-reviewer | The pre-push review gets the criteria of every task in `review` that the pushed commits mention (`T-NNNN`). No critical or major finding and criteria met: `done`. Otherwise back to `open`, with the reason in the task's Result. Commit the updated `docs/tasks/` files afterwards. |
 | human | human | You. |
 
 A task in `review` is closed or sent back (`open`, `in-progress`, `cancelled`) only by its verifier or a human, with `--as <verifier>`; the verifier before the call counts, so swapping it in the same call doesn't help. Anyone may escalate it to `blocked` or `needs-human`; the task is then marked `escalated: review` and can only go back to `review` unless its verifier or a human decides otherwise. Only a human can change the verifier of a task in review or escalated from it (`--as human --force`). A human can always close a task, even without review: `--as human --force`. Agents can't: `.claude/settings.json` denies `--as human` to them (a guardrail, not a sandbox). The rule matches any command text with `tasks.py`, then `--as`, then `human`, so a `git commit -m` message with those words is denied too: rephrase it or use `git commit -F <file>`. A push that mentions a task waiting for code-reviewer always gets the deep review, even if its commits were triaged as trivial (design and docs tasks). Tasks are updated before the remote accepts the push: if the push is rejected, the hook prints the `git checkout -- <files>` command that undoes only its changes. A listed task the reviewer gave no verdict for stays in `review` and is named in the log and the report. `REVIEW_TASKS=0` stops the review from touching tasks.

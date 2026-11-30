@@ -38,12 +38,13 @@ TODO: update once the first services exist.
 | Task | Command |
 |---|---|
 | Set up dev environment | TODO |
-| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests`, `-s tools/tasks/tests`, `-s .claude/skills/agents-map/tests`, and `-s tools/design/tests` once it exists |
+| Run all tests | TODO (services). Tooling: `python -m unittest discover -s .githooks/tests`, `-s .claude/skills/new-service/tests`, `-s tools/infra/tests`, `-s tools/tasks/tests`, `-s tools/ci/tests`, `-s .claude/skills/agents-map/tests`, and `-s tools/design/tests` once it exists |
 | Test one service | TODO |
 | Lint / format / type check | TODO |
 | Build a service image | TODO |
 | Start local cluster | TODO |
 | Deploy to local cluster | TODO |
+| CI checks: pipeline hygiene and test gates wired at their stage | `python tools/ci/ci_check.py [gates] [--strict]` |
 | Kanban board: regenerate docs/tasks/BOARD.md and .kanban/board.html | `python tools/tasks/board.py [--check]` |
 | Agents map: what needs attention / regenerate (agents-map skill) | `python .claude/skills/agents-map/scripts/agents_map.py status \| render [--check]` |
 | Task board: list, next task for an agent, create, update | `python tools/tasks/tasks.py list \| next <agent> \| new ... \| set <id> --status <s>` |
@@ -66,7 +67,7 @@ TODO: update once the first services exist.
 - Deployment is GitOps with **Argo CD**, which renders charts with `helm template`. Charts must not depend on the live cluster (no `lookup`). With an HPA, never render `replicas`.
 - Every deployable service needs readiness/liveness probes, graceful `SIGTERM` handling, ≥ 2 replicas and a PodDisruptionBudget (`UPD-02`–`UPD-04`).
 - Never commit secrets, credentials, or real customer data (images, tracks, floor plans).
-- Agents never act on live infrastructure. `.claude/settings.json` denies mutating `kubectl`, `helm`, `argocd` and `terraform` commands (Bash and PowerShell), closing board tasks `--as human`, and editing task files (`docs/tasks/T-*.md`) directly. Changes reach clusters only through git and Argo CD. Don't weaken these rules without a human decision.
+- Agents never act on live infrastructure. `.claude/settings.json` denies mutating `kubectl`, `helm`, `argocd` and `terraform` commands (Bash and PowerShell), touching CI secrets, settings or job configuration (gh, jenkins-cli), closing board tasks `--as human`, and editing task files (`docs/tasks/T-*.md`) directly. Changes reach clusters only through git and Argo CD. Don't weaken these rules without a human decision.
 - Significant technology or design choices get an ADR in `docs/adr/`.
 
 ## Defaults for every agent
@@ -114,7 +115,7 @@ Prices are the published API rates as of 2026-11. With a subscription the same r
 2. **Plan:** for anything beyond a small fix, write a step-by-step plan with validation and acceptance criteria per step. Wait for approval.
 3. **Pilot:** apply the change to one small case first (one service, one schema, one sample) and check it.
 4. **Expand and validate:** finish the work, run the tests and checks listed above, and report the results honestly, including failures.
-5. **Look for a skill or agent first:** if `.claude/skills/` has one for the task, follow it. For application design, scaling and milestone targets, use the `system-architect` agent. For infrastructure and deployment design, use the `infra-architect` agent (`.claude/agents/`). They agree through briefs in `docs/design/briefs/`. `test-architect` rules and plans testing (unit, integration, SIL); `senior-developer` implements and `senior-tester` builds the tests and verifies. Work moves between agents as tasks on the board (`docs/tasks/`); the `team-leader` agent keeps the kanban board (`docs/tasks/BOARD.md`) current and says which agent to run next.
+5. **Look for a skill or agent first:** if `.claude/skills/` has one for the task, follow it. For application design, scaling and milestone targets, use the `system-architect` agent. For infrastructure and deployment design, use the `infra-architect` agent (`.claude/agents/`). They agree through briefs in `docs/design/briefs/`. `test-architect` rules and plans testing (unit, integration, SIL); `senior-developer` implements and `senior-tester` builds the tests and verifies. Work moves between agents as tasks on the board (`docs/tasks/`); `ci-engineer` builds and maintains the CI pipelines and wires the gates test-architect defines; the `team-leader` agent keeps the kanban board (`docs/tasks/BOARD.md`) current and says which agent to run next.
 6. **After committing:** each commit is triaged (rules, else `commit-triage` on Sonnet) as "OK to merge" or "deeper review recommended". The `code-reviewer` agent (Opus) reviews before each push, unless all commits were triaged trivial. **A critical finding blocks the push.** Fix it, or override deliberately with `REVIEW_BLOCK=0`. Read `.reviews/latest.html`, answer its questions, and address `major` findings before merging. Never commit `.reviews/`.
 
 ## Stop and ask a human when

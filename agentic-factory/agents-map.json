@@ -2,11 +2,12 @@
   "nodes": {
     "human": {"group": "people", "role": "Decides scope, accepts ADRs, answers escalations.", "takes": ["needs-human decisions", "Scope and requirement changes", "ADR acceptance"]},
     "team-leader": {"group": "coordination", "role": "Keeps work flowing to the milestone; sets priorities and owners, never closes tasks.", "takes": ["Board and task status", "Blocked / stale work", "Escalations from agents"]},
-    "infra-architect": {"group": "design", "role": "Designs deployment, Helm, Argo CD and platform; owns infrastructure tasks.", "takes": ["Design briefs", "Chart and platform tasks", "Test environment needs"]},
     "system-architect": {"group": "design", "role": "Designs the product: briefs, schemas, ADRs and tasks for the milestone.", "takes": ["Requirements (PLT/UPD/SEC/TWN)", "Infra responses to briefs", "Goals from the human"]},
+    "infra-architect": {"group": "design", "role": "Designs deployment, Helm, Argo CD and platform; owns infrastructure tasks.", "takes": ["Design briefs", "Chart and platform tasks", "Test environment needs"]},
     "test-architect": {"group": "design", "role": "Designs the test strategy and test plan, and creates test tasks.", "takes": ["Briefs from system-architect", "Test strategy questions", "Test infra needs"]},
     "senior-developer": {"group": "build", "role": "Implements services, charts and config from tasks, with tests.", "takes": ["Implementation tasks", "Chart / config tasks", "Bugs with a failing test"]},
     "senior-tester": {"group": "build", "role": "Writes and runs tests, verifies finished work, reports bugs.", "takes": ["Test tasks", "Work to verify", "Test plan items"]},
+    "ci-engineer": {"group": "build", "role": "Builds and maintains CI pipelines (GitHub Actions or Jenkins) and wires the test gates.", "takes": ["Gates to wire (gates.json)", "Pipeline jobs and fixes", "CI platform ADR"]},
     "commit-triage": {"group": "review", "role": "Fast, read-only first check of each local commit.", "takes": ["Every local commit"]},
     "code-reviewer": {"group": "review", "role": "Detailed read-only review before push; closes or rejects review tasks.", "takes": ["Commits needing deep review", "Tasks it verifies", "Pre-push ranges"]}
   },
@@ -29,6 +30,10 @@
     {"from": "senior-developer", "to": "commit-triage", "label": "commits", "kind": "flow"},
     {"from": "commit-triage", "to": "code-reviewer", "label": "deep review", "kind": "flow"},
     {"from": "code-reviewer", "to": "group:design", "label": "verdict on tasks", "kind": "verdict"},
-    {"from": "code-reviewer", "to": "senior-tester", "label": "verdict on tasks", "kind": "verdict"}
+    {"from": "code-reviewer", "to": "senior-tester", "label": "verdict on tasks", "kind": "verdict"},
+    {"from": "test-architect", "to": "ci-engineer", "label": "gates to wire", "kind": "task"},
+    {"from": "ci-engineer", "to": "test-architect", "label": "flaky or slow gates", "kind": "task"},
+    {"from": "ci-engineer", "to": "infra-architect", "label": "runner / registry needs", "kind": "task"},
+    {"from": "code-reviewer", "to": "ci-engineer", "label": "verdict on tasks", "kind": "verdict"}
   ]
 }

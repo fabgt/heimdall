@@ -15,20 +15,24 @@
 <rect x="32" y="492" width="360" height="232" rx="14" fill="#eaf1ff" stroke="#93b4ef" stroke-width="1.2"/>
 <text x="46" y="516" font-size="13" font-weight="700" fill="#374151" letter-spacing="0.4">COORDINATION</text>
 <path d="M1167.4,325.0 Q1158.1,359.5 1192.0,485.0" fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-coordination)"/>
-<path d="M1422.6,1289.0 Q1445.3,1189.0 1422.6,1089.0" fill="none" stroke="#7a4fd1" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-verdict)"/>
-<path d="M961.4,1089.0 Q938.7,1189.0 961.4,1289.0" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-flow)"/>
+<path d="M1631.1,907.0 Q1652.0,807.0 1631.1,707.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
+<path d="M751.4,707.0 Q728.7,807.0 751.4,907.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
+<path d="M1592.9,707.0 Q1572.0,807.0 1592.9,907.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
 <path d="M1059.1,1289.0 Q1192.0,1132.0 1324.9,1289.0" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-flow)"/>
-<path d="M849.1,707.0 Q982.0,864.0 1114.9,707.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
-<path d="M1059.1,1089.0 Q1192.0,1246.0 1324.9,1089.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
-<path d="M1324.9,907.0 Q1192.0,750.0 1059.1,907.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
 <path d="M1114.9,525.0 Q982.0,368.0 849.1,525.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
-<path d="M1269.1,525.0 Q1402.0,368.0 1534.9,525.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
-<path d="M799.1,707.0 Q835.7,829.7 902.9,907.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
-<path d="M1112.9,707.0 Q1045.7,784.3 1009.1,907.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
-<path d="M1532.9,707.0 Q1465.7,784.3 1429.1,907.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
-<path d="M1455.0,676.5 Q1262.8,750.6 1085.3,907.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
+<path d="M849.1,1089.0 Q982.0,1246.0 1114.9,1089.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
+<path d="M1114.9,907.0 Q982.0,750.0 849.1,907.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
+<path d="M849.1,707.0 Q982.0,864.0 1114.9,707.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
+<path d="M1534.9,525.0 Q1402.0,368.0 1269.1,525.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
+<path d="M1481.1,1289.0 Q1548.3,1211.7 1584.9,1089.0" fill="none" stroke="#7a4fd1" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-verdict)"/>
+<path d="M1374.9,1289.0 Q1338.3,1166.3 1271.1,1089.0" fill="none" stroke="#7a4fd1" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-verdict)"/>
+<path d="M799.1,1089.0 Q835.7,1211.7 902.9,1289.0" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-flow)"/>
+<path d="M1544.8,907.0 Q1440.1,765.2 1343.3,707.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
+<path d="M1040.7,707.0 Q943.9,765.2 839.2,907.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
+<path d="M1460.7,707.0 Q1363.9,765.2 1259.2,907.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
 <path d="M1559.0,1380.0 L1832.0,1380.0 L1832.0,608.0 L1799.0,608.0" fill="none" stroke="#7a4fd1" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-verdict)"/>
-<path d="M1457.9,525.0 Q1192.0,368.0 926.1,525.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
+<path d="M926.1,525.0 Q1192.0,368.0 1457.9,525.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
+<path d="M1455.0,662.0 Q1164.7,746.9 914.3,907.0" fill="none" stroke="#374151" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-task)"/>
 <path d="M369.0,651.9 Q398.5,658.6 585.0,616.0" fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-coordination)"/>
 <path d="M310.9,707.0 Q395.9,785.2 632.0,867.0" fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-coordination)"/>
 <path d="M1035.0,281.8 Q687.5,387.7 369.0,540.6" fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-coordination)"/>
@@ -42,25 +46,25 @@
 <text x="1056.0" y="260" font-size="12" fill="#374151">• Scope and requirement changes</text>
 <text x="1056.0" y="275" font-size="12" fill="#374151">• ADR acceptance</text>
 <rect x="622.0" y="532" width="300" height="168" rx="10" fill="#ffffff" stroke="#1f2937" stroke-width="1.4"/>
-<text x="634.0" y="556" font-size="16" font-weight="700" fill="#111827">infra-architect</text>
+<text x="634.0" y="556" font-size="16" font-weight="700" fill="#111827">system-architect</text>
 <rect x="870.0" y="541" width="42" height="20" rx="10" fill="#7a4fd1"/>
 <text x="891.0" y="555" font-size="12" fill="#ffffff" text-anchor="middle">opus</text>
-<text x="634.0" y="578" font-size="12" fill="#374151">Designs deployment, Helm, Argo CD and</text>
-<text x="634.0" y="593" font-size="12" fill="#374151">platform; owns infrastructure tasks.</text>
+<text x="634.0" y="578" font-size="12" fill="#374151">Designs the product: briefs, schemas, ADRs</text>
+<text x="634.0" y="593" font-size="12" fill="#374151">and tasks for the milestone.</text>
 <text x="634.0" y="612" font-size="12" font-weight="600" fill="#111827">Takes:</text>
-<text x="636.0" y="627" font-size="12" fill="#374151">• Design briefs</text>
-<text x="636.0" y="642" font-size="12" fill="#374151">• Chart and platform tasks</text>
-<text x="636.0" y="657" font-size="12" fill="#374151">• Test environment needs</text>
+<text x="636.0" y="627" font-size="12" fill="#374151">• Requirements (PLT/UPD/SEC/TWN)</text>
+<text x="636.0" y="642" font-size="12" fill="#374151">• Infra responses to briefs</text>
+<text x="636.0" y="657" font-size="12" fill="#374151">• Goals from the human</text>
 <rect x="1042.0" y="532" width="300" height="168" rx="10" fill="#ffffff" stroke="#1f2937" stroke-width="1.4"/>
-<text x="1054.0" y="556" font-size="16" font-weight="700" fill="#111827">system-architect</text>
+<text x="1054.0" y="556" font-size="16" font-weight="700" fill="#111827">infra-architect</text>
 <rect x="1290.0" y="541" width="42" height="20" rx="10" fill="#7a4fd1"/>
 <text x="1311.0" y="555" font-size="12" fill="#ffffff" text-anchor="middle">opus</text>
-<text x="1054.0" y="578" font-size="12" fill="#374151">Designs the product: briefs, schemas, ADRs</text>
-<text x="1054.0" y="593" font-size="12" fill="#374151">and tasks for the milestone.</text>
+<text x="1054.0" y="578" font-size="12" fill="#374151">Designs deployment, Helm, Argo CD and</text>
+<text x="1054.0" y="593" font-size="12" fill="#374151">platform; owns infrastructure tasks.</text>
 <text x="1054.0" y="612" font-size="12" font-weight="600" fill="#111827">Takes:</text>
-<text x="1056.0" y="627" font-size="12" fill="#374151">• Requirements (PLT/UPD/SEC/TWN)</text>
-<text x="1056.0" y="642" font-size="12" fill="#374151">• Infra responses to briefs</text>
-<text x="1056.0" y="657" font-size="12" fill="#374151">• Goals from the human</text>
+<text x="1056.0" y="627" font-size="12" fill="#374151">• Design briefs</text>
+<text x="1056.0" y="642" font-size="12" fill="#374151">• Chart and platform tasks</text>
+<text x="1056.0" y="657" font-size="12" fill="#374151">• Test environment needs</text>
 <rect x="1462.0" y="532" width="300" height="168" rx="10" fill="#ffffff" stroke="#1f2937" stroke-width="1.4"/>
 <text x="1474.0" y="556" font-size="16" font-weight="700" fill="#111827">test-architect</text>
 <rect x="1710.0" y="541" width="42" height="20" rx="10" fill="#7a4fd1"/>
@@ -71,26 +75,37 @@
 <text x="1476.0" y="627" font-size="12" fill="#374151">• Briefs from system-architect</text>
 <text x="1476.0" y="642" font-size="12" fill="#374151">• Test strategy questions</text>
 <text x="1476.0" y="657" font-size="12" fill="#374151">• Test infra needs</text>
-<rect x="832.0" y="914" width="300" height="168" rx="10" fill="#ffffff" stroke="#1f2937" stroke-width="1.4"/>
-<text x="844.0" y="938" font-size="16" font-weight="700" fill="#111827">senior-developer</text>
-<rect x="1066.0" y="923" width="56" height="20" rx="10" fill="#2f6fdb"/>
-<text x="1094.0" y="937" font-size="12" fill="#ffffff" text-anchor="middle">sonnet</text>
-<text x="844.0" y="960" font-size="12" fill="#374151">Implements services, charts and config from</text>
-<text x="844.0" y="975" font-size="12" fill="#374151">tasks, with tests.</text>
-<text x="844.0" y="994" font-size="12" font-weight="600" fill="#111827">Takes:</text>
-<text x="846.0" y="1009" font-size="12" fill="#374151">• Implementation tasks</text>
-<text x="846.0" y="1024" font-size="12" fill="#374151">• Chart / config tasks</text>
-<text x="846.0" y="1039" font-size="12" fill="#374151">• Bugs with a failing test</text>
-<rect x="1252.0" y="914" width="300" height="168" rx="10" fill="#ffffff" stroke="#1f2937" stroke-width="1.4"/>
-<text x="1264.0" y="938" font-size="16" font-weight="700" fill="#111827">senior-tester</text>
-<rect x="1486.0" y="923" width="56" height="20" rx="10" fill="#2f6fdb"/>
-<text x="1514.0" y="937" font-size="12" fill="#ffffff" text-anchor="middle">sonnet</text>
-<text x="1264.0" y="960" font-size="12" fill="#374151">Writes and runs tests, verifies finished</text>
-<text x="1264.0" y="975" font-size="12" fill="#374151">work, reports bugs.</text>
-<text x="1264.0" y="994" font-size="12" font-weight="600" fill="#111827">Takes:</text>
-<text x="1266.0" y="1009" font-size="12" fill="#374151">• Test tasks</text>
-<text x="1266.0" y="1024" font-size="12" fill="#374151">• Work to verify</text>
-<text x="1266.0" y="1039" font-size="12" fill="#374151">• Test plan items</text>
+<rect x="622.0" y="914" width="300" height="168" rx="10" fill="#ffffff" stroke="#1f2937" stroke-width="1.4"/>
+<text x="634.0" y="938" font-size="16" font-weight="700" fill="#111827">senior-developer</text>
+<rect x="856.0" y="923" width="56" height="20" rx="10" fill="#2f6fdb"/>
+<text x="884.0" y="937" font-size="12" fill="#ffffff" text-anchor="middle">sonnet</text>
+<text x="634.0" y="960" font-size="12" fill="#374151">Implements services, charts and config from</text>
+<text x="634.0" y="975" font-size="12" fill="#374151">tasks, with tests.</text>
+<text x="634.0" y="994" font-size="12" font-weight="600" fill="#111827">Takes:</text>
+<text x="636.0" y="1009" font-size="12" fill="#374151">• Implementation tasks</text>
+<text x="636.0" y="1024" font-size="12" fill="#374151">• Chart / config tasks</text>
+<text x="636.0" y="1039" font-size="12" fill="#374151">• Bugs with a failing test</text>
+<rect x="1042.0" y="914" width="300" height="168" rx="10" fill="#ffffff" stroke="#1f2937" stroke-width="1.4"/>
+<text x="1054.0" y="938" font-size="16" font-weight="700" fill="#111827">senior-tester</text>
+<rect x="1276.0" y="923" width="56" height="20" rx="10" fill="#2f6fdb"/>
+<text x="1304.0" y="937" font-size="12" fill="#ffffff" text-anchor="middle">sonnet</text>
+<text x="1054.0" y="960" font-size="12" fill="#374151">Writes and runs tests, verifies finished</text>
+<text x="1054.0" y="975" font-size="12" fill="#374151">work, reports bugs.</text>
+<text x="1054.0" y="994" font-size="12" font-weight="600" fill="#111827">Takes:</text>
+<text x="1056.0" y="1009" font-size="12" fill="#374151">• Test tasks</text>
+<text x="1056.0" y="1024" font-size="12" fill="#374151">• Work to verify</text>
+<text x="1056.0" y="1039" font-size="12" fill="#374151">• Test plan items</text>
+<rect x="1462.0" y="914" width="300" height="168" rx="10" fill="#ffffff" stroke="#1f2937" stroke-width="1.4"/>
+<text x="1474.0" y="938" font-size="16" font-weight="700" fill="#111827">ci-engineer</text>
+<rect x="1696.0" y="923" width="56" height="20" rx="10" fill="#2f6fdb"/>
+<text x="1724.0" y="937" font-size="12" fill="#ffffff" text-anchor="middle">sonnet</text>
+<text x="1474.0" y="960" font-size="12" fill="#374151">Builds and maintains CI pipelines (GitHub</text>
+<text x="1474.0" y="975" font-size="12" fill="#374151">Actions or Jenkins) and wires the test</text>
+<text x="1474.0" y="990" font-size="12" fill="#374151">gates.</text>
+<text x="1474.0" y="1009" font-size="12" font-weight="600" fill="#111827">Takes:</text>
+<text x="1476.0" y="1024" font-size="12" fill="#374151">• Gates to wire (gates.json)</text>
+<text x="1476.0" y="1039" font-size="12" fill="#374151">• Pipeline jobs and fixes</text>
+<text x="1476.0" y="1054" font-size="12" fill="#374151">• CI platform ADR</text>
 <rect x="832.0" y="1296" width="300" height="168" rx="10" fill="#ffffff" stroke="#1f2937" stroke-width="1.4"/>
 <text x="844.0" y="1320" font-size="16" font-weight="700" fill="#111827">commit-triage</text>
 <rect x="1066.0" y="1305" width="56" height="20" rx="10" fill="#2f6fdb"/>
@@ -121,34 +136,42 @@
 <text x="76" y="657" font-size="12" fill="#374151">• Escalations from agents</text>
 <rect x="1097.2" y="376.3" width="145" height="18" rx="4" fill="#ffffff" stroke="#94a3b8" stroke-width="0.9"/>
 <text x="1169.7" y="389.3" font-size="11.5" fill="#94a3b8" text-anchor="middle">goals, requirements</text>
-<rect x="1372.0" y="1178.0" width="124" height="18" rx="4" fill="#ffffff" stroke="#7a4fd1" stroke-width="0.9"/>
-<text x="1434.0" y="1191.0" font-size="11.5" fill="#7a4fd1" text-anchor="middle">verdict on tasks</text>
-<rect x="919.5" y="1178.0" width="61" height="18" rx="4" fill="#ffffff" stroke="#0f766e" stroke-width="0.9"/>
-<text x="950.0" y="1191.0" font-size="11.5" fill="#0f766e" text-anchor="middle">commits</text>
+<rect x="1569.0" y="796.0" width="145" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="1641.5" y="809.0" font-size="11.5" fill="#374151" text-anchor="middle">flaky or slow gates</text>
+<rect x="702.5" y="796.0" width="75" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="740.0" y="809.0" font-size="11.5" fill="#374151" text-anchor="middle">dev tasks</text>
+<rect x="1531.6" y="821.0" width="103" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="1583.1" y="834.0" font-size="11.5" fill="#374151" text-anchor="middle">gates to wire</text>
 <rect x="1147.5" y="1199.5" width="89" height="18" rx="4" fill="#ffffff" stroke="#0f766e" stroke-width="0.9"/>
 <text x="1192.0" y="1212.5" font-size="11.5" fill="#0f766e" text-anchor="middle">deep review</text>
-<rect x="927.0" y="774.5" width="110" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
-<text x="982.0" y="787.5" font-size="11.5" fill="#374151" text-anchor="middle">infra response</text>
-<rect x="1137.0" y="1156.5" width="110" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
-<text x="1192.0" y="1169.5" font-size="11.5" fill="#374151" text-anchor="middle">work to verify</text>
-<rect x="1177.7" y="832.5" width="145" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
-<text x="1250.2" y="845.5" font-size="11.5" fill="#374151" text-anchor="middle">bugs + failing test</text>
-<rect x="930.5" y="435.5" width="103" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
-<text x="982.0" y="448.5" font-size="11.5" fill="#374151" text-anchor="middle">design briefs</text>
-<rect x="1357.5" y="435.5" width="89" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
-<text x="1402.0" y="448.5" font-size="11.5" fill="#374151" text-anchor="middle">test briefs</text>
-<rect x="767.3" y="807.4" width="152" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
-<text x="843.3" y="820.4" font-size="11.5" fill="#374151" text-anchor="middle">chart / config tasks</text>
-<rect x="1009.5" y="797.3" width="75" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
-<text x="1047.0" y="810.3" font-size="11.5" fill="#374151" text-anchor="middle">dev tasks</text>
-<rect x="1432.3" y="784.6" width="82" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
-<text x="1473.3" y="797.6" font-size="11.5" fill="#374151" text-anchor="middle">test tasks</text>
-<rect x="1201.0" y="760.2" width="131" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
-<text x="1266.5" y="773.2" font-size="11.5" fill="#374151" text-anchor="middle">testability tasks</text>
+<rect x="927.0" y="435.5" width="110" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="982.0" y="448.5" font-size="11.5" fill="#374151" text-anchor="middle">infra response</text>
+<rect x="927.0" y="1156.5" width="110" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="982.0" y="1169.5" font-size="11.5" fill="#374151" text-anchor="middle">work to verify</text>
+<rect x="1000.9" y="854.6" width="145" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="1073.4" y="867.6" font-size="11.5" fill="#374151" text-anchor="middle">bugs + failing test</text>
+<rect x="955.4" y="771.7" width="103" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="1006.9" y="784.7" font-size="11.5" fill="#374151" text-anchor="middle">design briefs</text>
+<rect x="1347.0" y="435.5" width="110" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="1402.0" y="448.5" font-size="11.5" fill="#374151" text-anchor="middle">test env tasks</text>
+<rect x="1478.7" y="1189.4" width="124" height="18" rx="4" fill="#ffffff" stroke="#7a4fd1" stroke-width="0.9"/>
+<text x="1540.7" y="1202.4" font-size="11.5" fill="#7a4fd1" text-anchor="middle">verdict on tasks</text>
+<rect x="1268.7" y="1166.6" width="124" height="18" rx="4" fill="#ffffff" stroke="#7a4fd1" stroke-width="0.9"/>
+<text x="1330.7" y="1179.6" font-size="11.5" fill="#7a4fd1" text-anchor="middle">verdict on tasks</text>
+<rect x="812.8" y="1189.4" width="61" height="18" rx="4" fill="#ffffff" stroke="#0f766e" stroke-width="0.9"/>
+<text x="843.3" y="1202.4" font-size="11.5" fill="#0f766e" text-anchor="middle">commits</text>
+<rect x="1368.2" y="787.9" width="173" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="1454.7" y="800.9" font-size="11.5" fill="#374151" text-anchor="middle">runner / registry needs</text>
+<rect x="847.0" y="794.6" width="152" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="923.0" y="807.6" font-size="11.5" fill="#374151" text-anchor="middle">chart / config tasks</text>
+<rect x="1286.1" y="811.9" width="82" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="1327.1" y="824.9" font-size="11.5" fill="#374151" text-anchor="middle">test tasks</text>
 <rect x="1770.0" y="1101.0" width="124" height="18" rx="4" fill="#ffffff" stroke="#7a4fd1" stroke-width="0.9"/>
 <text x="1832.0" y="1114.0" font-size="11.5" fill="#7a4fd1" text-anchor="middle">verdict on tasks</text>
-<rect x="1186.9" y="438.3" width="110" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
-<text x="1241.9" y="451.3" font-size="11.5" fill="#374151" text-anchor="middle">test env tasks</text>
+<rect x="1184.9" y="437.1" width="89" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="1229.4" y="450.1" font-size="11.5" fill="#374151" text-anchor="middle">test briefs</text>
+<rect x="1109.2" y="754.7" width="131" height="18" rx="4" fill="#ffffff" stroke="#374151" stroke-width="0.9"/>
+<text x="1174.7" y="767.7" font-size="11.5" fill="#374151" text-anchor="middle">testability tasks</text>
 <rect x="395.8" y="628.5" width="159" height="18" rx="4" fill="#ffffff" stroke="#94a3b8" stroke-width="0.9"/>
 <text x="475.3" y="641.5" font-size="11.5" fill="#94a3b8" text-anchor="middle">priorities, next task</text>
 <rect x="393.0" y="793.5" width="159" height="18" rx="4" fill="#ffffff" stroke="#94a3b8" stroke-width="0.9"/>

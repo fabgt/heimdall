@@ -48,7 +48,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WINDOWS = os.name == "nt"  # replace() on an open file fails only there: retry
-OWNERS = ("system-architect", "test-architect", "infra-architect", "senior-developer", "senior-tester", "human")
+OWNERS = ("system-architect", "test-architect", "infra-architect", "ci-engineer", "senior-developer",
+          "senior-tester", "human")
 VERIFIERS = ("senior-tester", "code-reviewer", "human")
 DEFAULT_VERIFIER = {  # who checks the work when --verify isn't given; never the owner
     "senior-developer": "senior-tester",
@@ -56,6 +57,7 @@ DEFAULT_VERIFIER = {  # who checks the work when --verify isn't given; never the
     "infra-architect": "code-reviewer",
     "system-architect": "code-reviewer",
     "test-architect": "code-reviewer",
+    "ci-engineer": "code-reviewer",
     "human": "human",
 }
 STATUSES = ("open", "in-progress", "review", "done", "blocked", "needs-human", "cancelled")
