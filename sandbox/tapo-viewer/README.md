@@ -48,6 +48,28 @@ python sandbox/tapo-viewer/tools/viewer.py stop   [--port 8080] [--grace 8]
 - `--scenario unreachable`: `TAPO_HOST=127.0.0.1`, dummy credentials, nonexistent env file (the repo `.env` is not read).
   `--scenario no-ffmpeg`: the same, and every PATH entry containing ffmpeg is removed.
 
+## Smoke check: one command
+
+```text
+python sandbox/tapo-viewer/tools/smoke.py [--url http://127.0.0.1:8080] [--no-move] [--save-frame PATH] [--log FILE]... [--seconds 6]
+```
+
+Run it against a viewer that is already running (for example started with `viewer.py start`). It prints a pass/fail table and, on the
+last line, a JSON summary; exit code 0 means no check failed.
+
+- Checks: `/api/status` fields; the page and `/static/people.js`; 415 and 400 on bad `/api/ptz` requests; `/stream.mjpg` yields complete
+  JPEG frames (SOI/EOI) with time to first frame (max 5 s) and frame rate (min 1 fps); `stream_state` is `ok` afterwards; each PTZ
+  direction followed by its opposite (up/down, down/up, left/right, right/left), then stop, then home (200 or 501); the credential leak check.
+- It opens one stream and closes it (the viewer allows 2 at once, and a browser tab may hold one).
+- `--no-move` skips all PTZ commands, so the camera does not move.
+- It talks only to the viewer (loopback URLs only), never to the camera, and never sends any password. If the viewer reports
+  `auth_failed` it stops and does not retry.
+- Leak check: loads the configured credentials itself (like the viewer: `.env`, or `--env-file`) and prints only `leaked: true|false`
+  for all response bodies plus the server log files given with `--log` (default: the log written by `viewer.py start`, if present).
+- `--save-frame PATH` writes the first frame there; a path inside the repository is refused.
+- Not covered: the picture seen in a browser, that the camera physically moves the right way, shutdown/ffmpeg cleanup,
+  wrong password (never sent), unreachable camera and missing ffmpeg (use `viewer.py start --scenario ...`, then check `/api/status`).
+
 ## Test
 
 ```text

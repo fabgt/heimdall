@@ -31,6 +31,14 @@ Result legend: PASS, FAIL, NOT TESTED, USER (needs confirmation by eye, not mark
 | 6 | LAN: listener only on 127.0.0.1 | PASS | netstat shows `127.0.0.1:8080` LISTENING only, no 0.0.0.0 listener. A check from a second host was not made |
 | 7 | Password not in server logs or responses | PASS | False for 5 server logs and for all response bodies (page, `/api/status`, PTZ replies, error JSON) |
 
+## Rows covered by `tools/smoke.py` (T-0013)
+
+`python sandbox/tapo-viewer/tools/smoke.py [--no-move]` repeats these rows in one command (see README, "Smoke check"):
+1 (status), 2a (frames, time to first frame, fps; stream1 or whichever the viewer runs), 3 (PTZ each direction with its opposite, stop,
+home, 415/400; the HTTP part only), 7 (credential leak in bodies and a given log file). With `--no-move` row 3 is skipped except 415/400.
+Not covered, still manual or by other tools: 2b (stream2: start the viewer with `--stream stream2`), 2c, 3 "camera physically moves" (USER),
+4a-4e (`viewer.py start --scenario unreachable|no-ffmpeg`), 5a-5c (shutdown and ffmpeg cleanup), 6 (listener binding).
+
 ## Notes
 
 - The first tab-close attempt looked like a leak, but it was a flaw in my test client (the HTTP response object kept the socket open). With the client fully closed, ffmpeg ends. Not a product bug.
