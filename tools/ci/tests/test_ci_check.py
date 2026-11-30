@@ -153,6 +153,28 @@ class CiCheckTests(unittest.TestCase):
         self.assertIn("nightly", ci_check.jenkins_gate_stages(
             "pipeline { triggers { cron('H 2 * * *') } stages { stage('gate:x') { steps { sh 'x' } } } }")["x"])
 
+    def test_jenkins_unreadable_when_is_not_counted_as_wired(self):
+        self.write("Jenkinsfile", """
+            pipeline {
+              agent any
+              options { timeout(time: 30, unit: 'MINUTES') }
+              stages {
+                stage('gate:it') { when { branch 'develop' } steps { sh 'make it' } }
+                stage('gate:pr') { when { not { changeRequest() } } steps { sh 'make pr' } }
+              }
+            }
+            """)
+        self.gates({"id": "it", "stage": "post-merge", "command": "make it", "required": True},
+                   {"id": "pr", "stage": "pre-merge", "command": "make pr", "required": True})
+        rep = self.check()
+        self.assertTrue(any("gate it (post-merge) is wired only in Jenkinsfile" in e for e in rep.errors), rep.errors)
+        self.assertTrue(any("gate pr (pre-merge) is wired only in Jenkinsfile" in e for e in rep.errors), rep.errors)
+        self.assertEqual(sum("can't read" in w for w in rep.warnings), 2)
+
+    def test_groovy_library_files_are_scanned_for_secrets(self):
+        self.write("jenkins/vars/deploy.groovy", "def call() { sh 'echo AKIAABCDEFGHIJKLMNOP' }\n")
+        self.assertTrue(any("deploy.groovy: looks like a AWS access key" in e for e in self.check().errors))
+
     def test_reusable_workflows_inherit_the_callers_stages(self):
         self.write(".github/workflows/tests.yml", f"""
             on:
@@ -218,6 +240,20 @@ class CiCheckTests(unittest.TestCase):
         self.assertNotIn("job `two`", errors)
         self.assertIn("b.yml: top-level write scope (contents: write)", errors)
         self.assertNotIn("c.yml", errors)
+
+    def test_compact_steps_are_not_mistaken_for_a_reusable_call(self):
+        self.write(".github/workflows/compact.yml", f"""
+            on: pull_request
+            permissions:
+              contents: read
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                - uses: actions/checkout@{SHA}
+                - run: make
+            """)
+        self.assertTrue(any("job `build` has no job-level `timeout-minutes:`" in e for e in self.check().errors))
 
     def test_github_hygiene_errors(self):
         self.write(".github/workflows/bad.yml", """
@@ -308,6 +344,13 @@ class CiCheckTests(unittest.TestCase):
                    "gh api repos/o/r/rulesets --input r.json", "gh api graphql -f query='mutation { x }'",
                    "gh api repos/o/r -XPATCH", "gh api repos/o/r --method=DELETE",
                    "gh api repos/o/r/hooks -F url=https://x", "gh api repos/o/r/hooks --raw-field a=b",
+                   "gh api -X DELETE repos/o/r/rulesets/1", "gh api -f private=true repos/o/r",
+                   "gh api --method PUT repos/o/r/branches/main/protection",
+                   "curl -X PATCH -d '{}' https://api.github.com/repos/o/r",
+                   "curl -H 'Authorization: token x' --data '{}' https://api.github.com/repos/o/r/hooks",
+                   "Invoke-WebRequest -Method Patch -Uri https://api.github.com/repos/o/r",
+                   "wget --method=DELETE https://api.github.com/repos/o/r",
+                   "wget --post-data '{}' https://api.github.com/repos/o/r/hooks",
                    "java -jar jenkins-cli.jar -s http://ci disable-job heimdall",
                    "java -jar jenkins-cli.jar -s http://ci safe-shutdown",
                    "java -jar jenkins-cli.jar -s http://ci delete-node agent-1",
@@ -322,6 +365,8 @@ class CiCheckTests(unittest.TestCase):
                    "gh api repos/fabgt/heimdall/actions/runs --paginate --jq '.workflow_runs[].status'",
                    "gh api repos/fabgt/heimdall-forks/pulls -H 'Accept: application/vnd.github+json'",
                    "curl -s http://ci/job/heimdall/lastBuild/api/json",
+                   "curl -s https://api.github.com/repos/fabgt/heimdall/actions/runs",
+                   'git commit -m "deny gh api -X writes"',  # gh rules match only at the start of a command
                    "java -jar jenkins-cli.jar -s http://ci build heimdall/main -f", "actionlint",
                    "python tools/ci/ci_check.py"]
         for tool in ("Bash", "PowerShell"):

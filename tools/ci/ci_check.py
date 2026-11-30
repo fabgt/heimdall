@@ -10,8 +10,8 @@ Checks:
       - no `pull_request_target` unless justified: `# ci-check: allow pull_request_target <reason>`;
       - no secret-looking literals (private keys, AWS access keys, GitHub tokens);
       - actionlint, when installed.
-  * pipeline hygiene, Jenkins (Jenkinsfile, *.Jenkinsfile, jenkins/**): declarative `pipeline { }` with a
-    `timeout(...)`; no secret-looking literals.
+  * pipeline hygiene, Jenkins (Jenkinsfile, *.Jenkinsfile, jenkins/**/Jenkinsfile*): declarative
+    `pipeline { }` with a `timeout(...)`; no secret-looking literals (also in jenkins/**/*.groovy).
   * gates (docs/testing/gates.json, owned by test-architect): each gate is valid, and every required gate
     is wired at its stage, as a step or stage named `gate:<id>`.
       GitHub Actions: a workflow's stages come from its `on:` triggers: pull_request(_target) -> pre-merge,
@@ -20,7 +20,8 @@ Checks:
       calls it (`jobs.<id>.uses: ./.github/workflows/<file>`), transitively.
       Jenkins: per `stage('gate:<id>')`, from its `when { }`: changeRequest() -> pre-merge,
       branch 'main' -> post-merge, buildingTag() / tag -> release; no `when` -> every stage the pipeline
-      runs at (nightly only if the pipeline has a cron trigger).
+      runs at (nightly only if the pipeline has a cron trigger). A `when` the check can't read (not, anyOf,
+      allOf, expression, other branches) gives no stage and a warning.
 
 Usage:
   python tools/ci/ci_check.py [--root DIR] [--strict]      # exit 1 on errors (and warnings with --strict)
@@ -59,6 +60,7 @@ class Pipeline:
     path: Path
     kind: str                                   # "github" | "jenkins"
     text: str
+    unclear: list[str] = field(default_factory=list)                # jenkins gates with an unreadable when
     stages: set[str] = field(default_factory=set)
     triggers: dict[str, str] = field(default_factory=dict)          # github: event -> its sub-block
     gate_stages: dict[str, set[str]] = field(default_factory=dict)  # gate id -> stages it runs at
@@ -103,8 +105,9 @@ def child_keys(lines: list[str]) -> list[tuple[str, int]]:
     if not body:
         return []
     level = min(indent(ln) for _, ln in body)
+    # sequence items (`- uses: ...` in a compact `steps:` list) are list entries, not keys of this mapping
     return [(m.group(1), i) for i, ln in body
-            if indent(ln) == level and (m := re.match(r"\s*-?\s*['\"]?([\w-]+)['\"]?\s*:", ln))]
+            if indent(ln) == level and (m := re.match(r"\s*['\"]?([\w-]+)['\"]?\s*:", ln))]
 
 
 def top_key(lines: list[str], *names: str) -> int | None:
@@ -203,14 +206,22 @@ def jenkins_pipeline_stages(text: str) -> set[str]:
     return {"pre-merge", "post-merge", "release"} | ({"nightly"} if nightly else set())
 
 
-def jenkins_gate_stages(text: str) -> dict[str, set[str]]:
+def jenkins_gate_stages(text: str, unclear: list[str] | None = None) -> dict[str, set[str]]:
+    """Stages per `stage('gate:<id>')`. A `when { }` the check can't read gives no stage (and is listed in
+    `unclear`), so a gate is never counted as wired where it may not run."""
     default = jenkins_pipeline_stages(text)
     out = {}
     for m in re.finditer(r"stage\s*\(\s*['\"]gate:([a-z0-9][a-z0-9-]*)['\"]\s*\)", text):
         body = brace_block(text, m.end())
         w = re.search(r"\bwhen\s*\{", body)
-        stages = when_stages(brace_block(body, w.start())) if w else set()
-        out[m.group(1)] = stages or default
+        if not w:
+            out[m.group(1)] = set(default)
+            continue
+        when = brace_block(body, w.start())
+        stages = set() if re.search(r"\b(not|anyOf|allOf|expression)\s*\{", when) else when_stages(when)
+        if not stages and unclear is not None:
+            unclear.append(m.group(1))
+        out[m.group(1)] = stages
     return out
 
 
@@ -231,7 +242,7 @@ def find_pipelines(root: Path) -> list[Pipeline]:
     for p in sorted(jenkins):
         text = p.read_text(encoding="utf-8", errors="replace")
         pl = Pipeline(p, "jenkins", text)
-        pl.gate_stages = jenkins_gate_stages(text)
+        pl.gate_stages = jenkins_gate_stages(text, pl.unclear)
         pl.stages = set().union(*pl.gate_stages.values()) if pl.gate_stages else jenkins_pipeline_stages(text)
         found.append(pl)
     inherit_reusable_stages(found)
@@ -290,6 +301,9 @@ def check_jenkins(pl: Pipeline, rep: Report) -> None:
         rep.errors.append(f"{rel(pl)}: not a declarative `pipeline {{ ... }}`")
     if "timeout(" not in pl.text:
         rep.errors.append(f"{rel(pl)}: no `timeout(...)` in options; a stuck build would hold an agent forever")
+    for gid in pl.unclear:
+        rep.warnings.append(f"{rel(pl)}: stage `gate:{gid}` has a `when {{ }}` the check can't read (use changeRequest(), "
+                            "branch 'main' or buildingTag()); its stage is unknown, so it isn't counted as wired")
 
 
 def actionlint(root: Path, pipelines: list[Pipeline], rep: Report) -> None:
@@ -389,6 +403,9 @@ def run_checks(root: Path) -> tuple[Report, list[Pipeline], list[tuple[dict, lis
     for pl in pipelines:
         check_secrets(pl, rep)
         (check_github if pl.kind == "github" else check_jenkins)(pl, rep)
+    if (root / "jenkins").is_dir():  # shared-library code isn't a pipeline, but must not hold secrets either
+        for p in sorted((root / "jenkins").rglob("*.groovy")):
+            check_secrets(Pipeline(p, "jenkins", p.read_text(encoding="utf-8", errors="replace")), rep)
     actionlint(root, pipelines, rep)
     wiring = check_gates(load_gates(root, rep), pipelines, rep)
     return rep, pipelines, wiring
