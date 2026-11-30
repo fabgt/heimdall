@@ -11,17 +11,21 @@ The rules are a guardrail against mistakes, not a sandbox. They block:
 
 Matching is case-sensitive for Bash and not for PowerShell (checked live, 2026-11-30). In Git Bash on
 Windows `CURL` still runs curl, so Bash rules list the common spellings; arbitrary mixed case is not covered.
+Jenkins paths match on any host, so e.g. `curl http://localhost:8000/enabled` is denied too: an accepted
+trade-off, since the Jenkins host isn't known here.
+
+The script only adds: it owns exactly the rules it generates, and never removes a rule from settings.json
+(hand-written rules stay, before the generated ones). Removing a rule is a human's decision, by hand.
 
 Usage:
-  python tools/ci/deny_rules.py           # exit 1 if settings.json differs from the generated rules
-  python tools/ci/deny_rules.py --write   # replace the CI rules in settings.json, keep every other rule
+  python tools/ci/deny_rules.py           # exit 1 if a generated rule is missing or out of place
+  python tools/ci/deny_rules.py --write   # add the missing rules (and move the generated ones to the end)
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -47,9 +51,6 @@ CLIENTS = {
     "Bash": ("curl", "CURL", "Curl", "wget", "WGET", "Wget", "Invoke-WebRequest", "invoke-webrequest",
              "Invoke-RestMethod", "invoke-restmethod", "iwr", "irm"),
 }
-# recognises a CI rule this script owns (anything else in settings.json is left alone)
-OWNED = re.compile(r"^(Bash|PowerShell)\((gh |.*jenkins-cli|.*(curl|wget|invoke-|iwr |irm ))", re.I)
-
 
 def rules() -> list[str]:
     out: list[str] = []
@@ -72,8 +73,9 @@ def rules() -> list[str]:
 
 
 def merged(deny: list[str]) -> list[str]:
-    kept = [r for r in deny if not OWNED.match(r)]
-    return kept + rules()
+    generated = rules()
+    owned = set(generated)
+    return [r for r in deny if r not in owned] + generated
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -89,9 +91,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not a.write:
         missing = [r for r in want if r not in deny]
-        extra = [r for r in deny if r not in want]
-        print(f"settings.json CI deny rules differ: {len(missing)} missing, {len(extra)} extra; "
-              "run with --write")
+        print(f"settings.json CI deny rules differ: {len(missing)} missing"
+              f"{', the rest out of order' if not missing else ''}; run with --write")
+        for r in missing[:20]:
+            print(f"  missing: {r}")
         return 1
     data["permissions"]["deny"] = want
     a.settings.write_bytes((json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))

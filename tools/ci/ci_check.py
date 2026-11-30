@@ -19,8 +19,10 @@ Checks:
       GitHub Actions: a workflow's stages come from its `on:` triggers: pull_request(_target) to main (or no
       branch filter) -> pre-merge, push to main (or no filter) -> post-merge, push with tags / release ->
       release, schedule -> nightly. A reusable workflow (`on: workflow_call`) gets the stages of every
-      workflow that calls it (`jobs.<id>.uses: ./.github/workflows/<file>`), transitively. A gate in a job
-      or step with an `if:` is unclear; so is a flow-style `on: {...}`.
+      workflow that calls it (`jobs.<id>.uses: ./.github/workflows/<file>`) from a job that always runs,
+      transitively. A gate in a job or step with an `if:`, or in a job that needs such a job, is unclear;
+      a trigger with a paths filter, or pull_request types without opened and synchronize, gives no stage
+      (warning). A flow-style `on: {...}` is an error: it can't be checked.
       Jenkins: per `stage('gate:<id>')`, from its `when { }` with exactly one condition: changeRequest() ->
       pre-merge, branch 'main' -> post-merge, buildingTag() / tag -> release; no `when` -> every stage the
       pipeline runs at (nightly only if the pipeline has a cron trigger). Anything else (not, anyOf, allOf,
@@ -174,11 +176,25 @@ def runs_for_main(config: str) -> bool:
     return True
 
 
+PR_EVENTS = ("pull_request", "pull_request_target")
+
+
+def partial_trigger(event: str, config: str) -> str | None:
+    """Why a push / pull_request trigger fires only for some changes (paths, or not every PR update), if so."""
+    lines = config.splitlines()
+    keys = {k for k, _ in child_keys(lines)}
+    if keys & {"paths", "paths-ignore"}:
+        return f"`{event}` has a paths filter"
+    if event in PR_EVENTS and "types" in keys and not {"opened", "synchronize"} <= set(list_value(lines, "types")):
+        return f"`{event}` types leave out opened or synchronize"
+    return None
+
+
 def github_stages(triggers: dict[str, str]) -> set[str]:
     stages = set()
-    if any(e in triggers and runs_for_main(triggers[e]) for e in ("pull_request", "pull_request_target")):
+    if any(e in triggers and runs_for_main(triggers[e]) and not partial_trigger(e, triggers[e]) for e in PR_EVENTS):
         stages.add("pre-merge")
-    if "push" in triggers:
+    if "push" in triggers and not partial_trigger("push", triggers["push"]):
         keys = {k for k, _ in child_keys(triggers["push"].splitlines())}
         branch_filter = keys & {"branches", "branches-ignore"}
         if (branch_filter or "tags" not in keys) and runs_for_main(triggers["push"]):
@@ -226,11 +242,27 @@ def step_items(job: list[str]) -> list[list[str]]:
     return items
 
 
+def conditional_jobs(text: str) -> set[str]:
+    """Jobs that may be skipped: an `if:` of their own, or `needs:` such a job (transitively)."""
+    jobs = github_jobs(text)
+    out = {name for name, job in jobs if has_if(job)}
+    needs = {name: set(list_value(job, "needs")) for name, job in jobs}
+    changed = True
+    while changed:
+        changed = False
+        for name, deps in needs.items():
+            if name not in out and deps & out:
+                out.add(name)
+                changed = True
+    return out
+
+
 def github_gates(text: str) -> tuple[set[str], set[str]]:
-    """(gates that always run with their workflow, gates under an `if:`), comments ignored."""
+    """(gates that always run with their workflow, gates that may be skipped), comments ignored."""
     sure, conditional = set(), set()
-    for _, job in github_jobs(text):
-        job_if = has_if(job)
+    skippable = conditional_jobs(text)
+    for name, job in github_jobs(text):
+        job_if = name in skippable
         in_steps = set()
         for item in step_items(job):
             names = set(GATE_NAME.findall("\n".join(item)))
@@ -374,11 +406,16 @@ def find_pipelines(root: Path) -> list[Pipeline]:
 def inherit_reusable_stages(pipelines: list[Pipeline]) -> None:
     """A reusable workflow runs at every stage of the workflows that call it (to a fixed point)."""
     by_name = {p.path.name: p for p in pipelines if p.kind == "github"}
+    calls = {}  # caller -> callees from jobs that always run (a call from a skippable job passes no stage)
+    for caller in by_name.values():
+        skippable = conditional_jobs(caller.text)
+        calls[caller.path.name] = [n for job, body in github_jobs(caller.text) if job not in skippable
+                                   for n in LOCAL_CALL.findall("\n".join(body))]
     changed = True
     while changed:
         changed = False
         for caller in by_name.values():
-            for name in LOCAL_CALL.findall(strip_comments(caller.text)):
+            for name in calls[caller.path.name]:
                 callee = by_name.get(name)
                 if callee and not caller.stages <= callee.stages:
                     callee.stages |= caller.stages
@@ -411,11 +448,15 @@ def check_github(pl: Pipeline, rep: Report) -> None:
         rep.errors.append(f"{rel(pl)}: `pull_request_target` runs untrusted code with secrets; add "
                           "`# ci-check: allow pull_request_target <reason>` only after review")
     for gid in pl.unclear:
-        rep.warnings.append(f"{rel(pl)}: `gate:{gid}` is in a job or step with an `if:`; the check can't tell when "
-                            "it runs, so it isn't counted as wired (put the condition in the `on:` trigger)")
-    if FLOW in pl.triggers:
-        rep.warnings.append(f"{rel(pl)}: flow-style `on: {{...}}` isn't read; write the triggers as a block, "
-                            "or its gates aren't counted as wired")
+        rep.warnings.append(f"{rel(pl)}: `gate:{gid}` is in a job or step with an `if:` (or needs such a job); the "
+                            "check can't tell when it runs, so it isn't counted as wired")
+    for event, config in pl.triggers.items():
+        why = partial_trigger(event, config) if event in ("push", *PR_EVENTS) else None
+        if why:
+            rep.warnings.append(f"{rel(pl)}: {why}, so it doesn't run for every change: its gates aren't counted "
+                                "at that stage")
+    if FLOW in pl.triggers:  # can't be read, so e.g. pull_request_target can't be checked: fail
+        rep.errors.append(f"{rel(pl)}: flow-style `on: {{...}}` can't be checked; write the triggers as a block")
     elif not pl.stages and set(pl.triggers) != {"workflow_call"}:
         rep.warnings.append(f"{rel(pl)}: no pull_request, push, schedule or release trigger, and no caller; "
                             "it only runs by hand")

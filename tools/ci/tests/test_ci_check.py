@@ -192,7 +192,69 @@ class CiCheckTests(unittest.TestCase):
         rep = self.check()
         self.assertTrue(any("top-level write scope (contents: write)" in e for e in rep.errors), rep.errors)
         self.assertTrue(any("gate it (post-merge)" in e for e in rep.errors), rep.errors)
-        self.assertTrue(any("flow-style `on:" in w for w in rep.warnings), rep.warnings)
+        self.assertTrue(any("flow-style `on:" in e for e in rep.errors), rep.errors)
+        # a flow-style pull_request_target can't slip through as a warning
+        self.write(".github/workflows/flow.yml", "on: {pull_request_target: {branches: [main]}}\n"
+                   "permissions: {contents: read}\njobs: {}\n")
+        self.assertTrue(any("flow.yml: flow-style" in e for e in self.check().errors))
+
+    def test_partial_triggers_needs_and_conditional_calls(self):
+        self.write(".github/workflows/pr.yml", f"""
+            on:
+              pull_request:
+                paths: ['services/**']
+              push:
+                branches: [main]
+            permissions:
+              contents: read
+            jobs:
+              guard:
+                if: github.actor != 'bot'
+                runs-on: ubuntu-latest
+                timeout-minutes: 5
+                steps:
+                  - run: true
+              it:
+                needs: guard
+                runs-on: ubuntu-latest
+                timeout-minutes: 30
+                steps:
+                  - name: gate:it
+                    run: make it
+              unit:
+                runs-on: ubuntu-latest
+                timeout-minutes: 30
+                steps:
+                  - name: gate:unit
+                    run: make unit
+              call:
+                if: github.event_name == 'push'
+                uses: ./.github/workflows/lib.yml
+            """)
+        self.write(".github/workflows/lib.yml", f"""
+            on: workflow_call
+            permissions:
+              contents: read
+            jobs:
+              lib:
+                runs-on: ubuntu-latest
+                timeout-minutes: 30
+                steps:
+                  - name: gate:lib
+                    run: make lib
+            """)
+        self.gates({"id": "unit", "stage": "pre-merge", "command": "make unit", "required": True},
+                   {"id": "it", "stage": "post-merge", "command": "make it", "required": True},
+                   {"id": "lib", "stage": "post-merge", "command": "make lib", "required": True})
+        rep = self.check()
+        errors = "\n".join(rep.errors)
+        self.assertIn("gate unit (pre-merge) is wired only in", errors)   # paths filter: not every PR
+        self.assertIn("gate it (post-merge) is wired only in", errors)    # needs a job with an if
+        self.assertIn("gate lib (post-merge) is wired only in", errors)   # called from a job with an if
+        self.assertTrue(any("`pull_request` has a paths filter" in w for w in rep.warnings), rep.warnings)
+        self.assertEqual(ci_check.github_stages({"pull_request": "types: [closed]"}), set())
+        self.assertEqual(ci_check.github_stages({"pull_request": "types: [opened, synchronize, labeled]"}),
+                         {"pre-merge"})
 
     def test_jenkins_stages_per_gate(self):
         text = """
@@ -432,10 +494,10 @@ class CiCheckTests(unittest.TestCase):
         import deny_rules
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(deny_rules.main([]), 0, "run: python tools/ci/deny_rules.py --write")
-        other = ["Bash(kubectl apply *)", "Edit(/docs/tasks/T-*.md)", "Bash(*tasks.py*--as*human*)"]
-        merged = deny_rules.merged(other + ["Bash(*curl*old-rule*)"])
-        self.assertEqual(merged[:3], other)  # rules it doesn't own are kept, in order
-        self.assertNotIn("Bash(*curl*old-rule*)", merged)
+        generated = deny_rules.rules()
+        hand = ["Bash(kubectl apply *)", "Bash(gh auth token*)", "Bash(*curl*old-rule*)"]
+        merged = deny_rules.merged([generated[5], *hand, generated[0]])
+        self.assertEqual(merged, hand + generated)  # never drops a rule it didn't generate
 
     def test_live_ci_deny_rules(self):
         """.claude/settings.json lets agents trigger and inspect CI, never touch secrets, settings or job configs."""
