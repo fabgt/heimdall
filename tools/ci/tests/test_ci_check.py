@@ -127,9 +127,72 @@ class CiCheckTests(unittest.TestCase):
         self.assertEqual(stages("on:\n  release:\n    types: [published]\n"), {"release"})
         # release *branches* are not releases, and tags-ignore is not a tag filter
         self.assertEqual(stages("on:\n  push:\n    branches: [main, 'release/**']\n"), {"post-merge"})
-        self.assertEqual(stages("on:\n  pull_request:\n    branches: [release/1.x]\n"), {"pre-merge"})
         self.assertEqual(stages("on:\n  push:\n    tags-ignore: ['v*']\n"), {"post-merge"})
         self.assertEqual(stages("on:\n  workflow_call:\n"), set())
+        # only main counts: pull requests to a release branch or pushes to develop are not the main stages
+        self.assertEqual(stages("on:\n  pull_request:\n    branches: [release/1.x]\n"), set())
+        self.assertEqual(stages("on:\n  push:\n    branches: [develop]\n"), set())
+        self.assertEqual(stages("on:\n  push:\n    branches-ignore: [main]\n"), set())
+        self.assertEqual(stages("on:\n  push:\n    branches: ['**', '!main']\n"), set())
+        self.assertEqual(stages("on:\n  push:\n    branches:\n      - 'release/**'\n      - main\n"), {"post-merge"})
+        self.assertEqual(stages("on:\n  pull_request:\n    branches: ['ma*']\n"), {"pre-merge"})
+        self.assertEqual(stages("on:\n  push:\n    branches: [develop]\n    tags: ['v*']\n"), {"release"})
+        self.assertEqual(ci_check.github_triggers("on: {push: {branches: [main]}}\n"),
+                         {ci_check.FLOW: "{push: {branches: [main]}}"})
+
+    def test_github_gates_in_comments_or_under_if_are_not_wired(self):
+        self.write(".github/workflows/main.yml", f"""
+            on:
+              push:
+                branches: [main]
+            permissions:
+              contents: read
+            jobs:
+              it:
+                runs-on: ubuntu-latest
+                timeout-minutes: 30
+                steps:
+                  # - name: gate:old
+                  - name: gate:it
+                    run: make it
+                  - name: gate:docs
+                    if: github.actor != 'bot'
+                    run: make docs
+              nightly-ish:
+                if: github.event.head_commit.message != 'skip'
+                runs-on: ubuntu-latest
+                timeout-minutes: 30
+                name: gate:e2e
+                steps:
+                  - run: make e2e
+            """)
+        self.gates(*({"id": g, "stage": "post-merge", "command": "make", "required": True}
+                     for g in ("it", "old", "docs", "e2e")))
+        rep = self.check()
+        errors = "\n".join(rep.errors)
+        self.assertNotIn("gate it ", errors)
+        self.assertIn("gate old (post-merge) is not wired", errors)
+        self.assertIn("gate docs (post-merge) is wired only in .github/workflows/main.yml", errors)
+        self.assertIn("gate e2e (post-merge) is wired only in .github/workflows/main.yml", errors)
+        self.assertEqual(sum("with an `if:`" in w for w in rep.warnings), 2, rep.warnings)
+
+    def test_flow_style_on_and_permissions(self):
+        self.write(".github/workflows/flow.yml", f"""
+            on: {{push: {{branches: [main]}}}}
+            permissions: {{ contents: write }}
+            jobs:
+              it:
+                runs-on: ubuntu-latest
+                timeout-minutes: 5
+                steps:
+                  - name: gate:it
+                    run: make it
+            """)
+        self.gates({"id": "it", "stage": "post-merge", "command": "make it", "required": True})
+        rep = self.check()
+        self.assertTrue(any("top-level write scope (contents: write)" in e for e in rep.errors), rep.errors)
+        self.assertTrue(any("gate it (post-merge)" in e for e in rep.errors), rep.errors)
+        self.assertTrue(any("flow-style `on:" in w for w in rep.warnings), rep.warnings)
 
     def test_jenkins_stages_per_gate(self):
         text = """
@@ -170,6 +233,38 @@ class CiCheckTests(unittest.TestCase):
         self.assertTrue(any("gate it (post-merge) is wired only in Jenkinsfile" in e for e in rep.errors), rep.errors)
         self.assertTrue(any("gate pr (pre-merge) is wired only in Jenkinsfile" in e for e in rep.errors), rep.errors)
         self.assertEqual(sum("can't read" in w for w in rep.warnings), 2)
+
+    def test_jenkins_comments_several_conditions_and_parent_when(self):
+        text = textwrap.dedent("""
+            pipeline {
+              agent any
+              options { timeout(time: 30, unit: 'MINUTES') }
+              stages {
+                // stage('gate:old') { steps { sh 'make old' } }
+                /* stage('gate:older') { steps { sh 'make older' } } */
+                stage('gate:both') { when { branch 'main'; changeRequest() } steps { sh 'make both' } }
+                stage('gate:pr') { when { beforeAgent true; changeRequest(target: 'main') } steps { sh 'x' } }
+                stage('checks') {
+                  when { branch 'develop' }
+                  parallel {
+                    stage('gate:nested') { steps { sh 'make nested' } }
+                  }
+                }
+                stage('group') {
+                  stages { stage('gate:inner') { when { branch 'main' } steps { sh 'curl http://x/y' } } }
+                }
+              }
+            }
+            """)
+        unclear = []
+        got = ci_check.jenkins_gate_stages(text, unclear)
+        self.assertNotIn("old", got)
+        self.assertNotIn("older", got)
+        self.assertEqual(got["both"], set())          # both conditions must hold: never a plain stage
+        self.assertEqual(got["pr"], {"pre-merge"})
+        self.assertEqual(got["nested"], set())        # the parent stage's when decides
+        self.assertEqual(got["inner"], {"post-merge"})
+        self.assertEqual(sorted(unclear), ["both", "nested"])
 
     def test_groovy_library_files_are_scanned_for_secrets(self):
         self.write("jenkins/vars/deploy.groovy", "def call() { sh 'echo AKIAABCDEFGHIJKLMNOP' }\n")
@@ -325,15 +420,34 @@ class CiCheckTests(unittest.TestCase):
             rep = ci_check.run_checks(self.root)[0]
         self.assertTrue(any(e.startswith("actionlint could not run") for e in rep.errors))
 
+    def test_gates_command_reports_a_broken_gates_file(self):
+        self.write("docs/testing/gates.json", "{not json")
+        code, out = self.run_main("gates")
+        self.assertEqual(code, 1)
+        self.assertIn("invalid JSON", out)
+        self.assertNotIn("no gates defined", out)
+
+    def test_deny_rules_are_generated(self):
+        sys.path.insert(0, str(REPO / "tools" / "ci"))
+        import deny_rules
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(deny_rules.main([]), 0, "run: python tools/ci/deny_rules.py --write")
+        other = ["Bash(kubectl apply *)", "Edit(/docs/tasks/T-*.md)", "Bash(*tasks.py*--as*human*)"]
+        merged = deny_rules.merged(other + ["Bash(*curl*old-rule*)"])
+        self.assertEqual(merged[:3], other)  # rules it doesn't own are kept, in order
+        self.assertNotIn("Bash(*curl*old-rule*)", merged)
+
     def test_live_ci_deny_rules(self):
         """.claude/settings.json lets agents trigger and inspect CI, never touch secrets, settings or job configs."""
         import re
         deny = json.loads((REPO / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
 
         def denied(tool: str, command: str) -> bool:
+            # checked live (2026-11-30): PowerShell rules ignore case, Bash rules don't
+            flags = re.S | (re.I if tool == "PowerShell" else 0)
             for rule in deny:
                 m = re.fullmatch(rf"{tool}\((.*)\)", rule)
-                if m and re.fullmatch(".*".join(map(re.escape, m.group(1).split("*"))), command, re.S):
+                if m and re.fullmatch(".*".join(map(re.escape, m.group(1).split("*"))), command, flags):
                     return True
             return False
         blocked = ["gh secret set DB_PASSWORD", "gh -R fabgt/heimdall secret list", "gh variable set X --body y",
@@ -359,13 +473,36 @@ class CiCheckTests(unittest.TestCase):
                    "Invoke-WebRequest -Method Post http://ci/createItem?name=x",
                    "java -jar jenkins-cli.jar -s http://ci create-job build < job.xml",
                    "java -jar jenkins-cli.jar -s http://ci delete-credentials system::system::jenkins _ id",
-                   "java -jar jenkins-cli.jar groovy = < script.groovy"]
+                   "java -jar jenkins-cli.jar groovy = < script.groovy",
+                   # every curl/wget/web-cmdlet call to the GitHub API, whatever the write flag
+                   "curl --request PATCH https://api.github.com/repos/o/r",
+                   "curl --json '{}' https://api.github.com/repos/o/r/hooks",
+                   "curl -F file=@a.zip https://uploads.github.com/repos/o/r/releases/1/assets",
+                   "curl -T a.zip https://uploads.github.com/repos/o/r/releases/1/assets",
+                   "curl -s https://api.github.com/repos/fabgt/heimdall/actions/runs",
+                   "CURL -X POST https://api.github.com/repos/o/r/dispatches",
+                   "invoke-restmethod -Method Put https://api.github.com/repos/o/r/actions/permissions",
+                   # Jenkins write endpoints
+                   "curl -X POST http://ci/safeRestart", "curl --request POST http://ci/quietDown",
+                   "curl -X POST http://ci/exit", "curl -X POST http://ci/job/heimdall/disable",
+                   "curl -X POST http://ci/job/heimdall/configSubmit --data-binary @c",
+                   "curl --json '{}' http://ci/pluginManager/installNecessaryPlugins",
+                   "curl -X POST http://ci/credentials/store/system/domain/_/createCredentials",
+                   "wget --post-data x http://ci/computer/agent-1/toggleOffline",
+                   # repository, releases, admin merges and variables
+                   "gh repo delete fabgt/heimdall --yes", "gh repo archive fabgt/heimdall",
+                   "gh repo rename heimdall2", "gh -R fabgt/heimdall release create v1.0.0",
+                   "gh release delete v1.0.0", "gh release upload v1 a.zip", "gh pr merge 12 --admin",
+                   "gh pr merge --admin 12", "gh api repos/o/r/actions/variables",
+                   "gh api repos/o/r/environments/prod/variables", "gh api repos/o/r/actions/secrets"]
         allowed = ["gh workflow run ci.yml --ref main", "gh run rerun 123 --failed", "gh run list --limit 5",
                    "gh run view 123 --log-failed", "gh workflow list", "gh api repos/fabgt/heimdall/actions/runs",
                    "gh api repos/fabgt/heimdall/actions/runs --paginate --jq '.workflow_runs[].status'",
                    "gh api repos/fabgt/heimdall-forks/pulls -H 'Accept: application/vnd.github+json'",
                    "curl -s http://ci/job/heimdall/lastBuild/api/json",
-                   "curl -s https://api.github.com/repos/fabgt/heimdall/actions/runs",
+                   "curl -s http://ci/job/heimdall/build -X POST",  # triggering runs is allowed
+                   "gh pr merge 12 --squash", "gh release list", "gh release view v1.0.0", "gh repo view",
+                   "curl -s http://localhost:8000/healthz",
                    'git commit -m "deny gh api -X writes"',  # gh rules match only at the start of a command
                    "java -jar jenkins-cli.jar -s http://ci build heimdall/main -f", "actionlint",
                    "python tools/ci/ci_check.py"]
