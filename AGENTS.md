@@ -133,6 +133,6 @@ Prices are the published API rates as of 2026-11. With a subscription the same r
 
 Add an entry each time an agent makes the same mistake twice, then consider whether a skill should cover it.
 
-- **Escape sequences in source turn into real characters.** Writing code that contains `\n`, `\r`, `\0` or `﻿` through a Bash heredoc, inline `python -c`, or sometimes the Edit tool, can put the real character (even a NUL byte) into the file, which breaks the syntax or quietly changes what a test checks. This happened in T-0014 and T-0015.
+- **Escape sequences in source turn into real characters.** Writing code that contains `\n`, `\r`, `\0` or `\ufeff` through a Bash heredoc, inline `python -c`, or sometimes the Edit tool, can put the real character (even a NUL byte) into the file, which breaks the syntax or quietly changes what a test checks. This happened in T-0014, T-0015, and in the first version of this entry.
   - In tests, prefer forms that hold no backslash: `chr(0xFEFF)`, `bytes([0xEF, 0xBB, 0xBF])`, `"\r\n"` built as `chr(13) + chr(10)`.
   - After writing such a file, scan it for NUL, CR and stray non-ASCII bytes before running the tests.
