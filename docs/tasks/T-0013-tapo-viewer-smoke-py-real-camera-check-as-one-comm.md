@@ -2,7 +2,7 @@
 id: T-0013
 title: Tapo viewer: smoke.py real-camera check as one command
 owner: senior-tester
-status: open
+status: done
 priority: P2
 from: human
 verify: code-reviewer
@@ -30,4 +30,6 @@ Use viewer.py (its own task) to start a viewer if it exists; otherwise take a UR
 
 ## Result
 
-<Filled in by the owner when done: what changed (files, commits), how it was verified, follow-up tasks created.>
+Added sandbox/tapo-viewer/tools/smoke.py (stdlib, table + JSON summary, loopback URLs only, never contacts the camera or sends a password, --no-move, --save-frame refused inside repo, leak check true/false only), tests/test_smoke.py (25 tests against a fake http.server viewer), README 'Smoke check' section, MANUAL_TEST.md coverage list. Verified: python -W error unittest discover = 154 tests OK; node --test = 18 pass. Real run vs 127.0.0.1:8080 with movement: 18/18 PASS (first frame 2.5 s, 11.5 fps, PTZ pairs 200/200, home 501, leak false); --no-move: 12 PASS 1 SKIP. Limit: the user's viewer was not started by viewer.py so no server log was scanned (bodies only); pass --log to include one. No bugs found.
+
+- 2026-11-30: closed by code-reviewer (.reviews/20261130-205827-pre-push-5c85494.html): smoke.py is stdlib-only, defaults to 127.0.0.1:8080 and prints a pass/fail table plus a JSON summary; it covers every listed check (status, JPEG frames with time-to-first-frame and fps, PTZ pairs plus stop and home, 415/400, people.js, --save-frame outside the repo), has a true/false-only leak check and --no-move, never sends a passwo

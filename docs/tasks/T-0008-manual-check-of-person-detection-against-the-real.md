@@ -2,7 +2,7 @@
 id: T-0008
 title: Manual check of person detection against the real camera
 owner: senior-tester
-status: open
+status: in-progress
 priority: P2
 from: system-architect
 verify: code-reviewer

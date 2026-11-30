@@ -23,6 +23,8 @@ Code review of 1a9a91b (report .reviews/20261130-204732-pre-push-1a9a91b.html): 
 - [ ] server: stream_state reports the last real outcome after the auth TTL expires (not the pre-failure value), e.g. 'unknown' until the next stream attempt; test added
 - [ ] viewer.py on POSIX: no signal is sent to a recorded PID unless its process start time matches (via /proc/<pid>/stat on Linux), or the tool refuses on non-Windows; documented in the README
 - [ ] All suites pass: sandbox Python (-W error) and node, .githooks
+- [ ] Added from the main merge review (.reviews/20261130-205018-pre-push-4fc9e19.html): (a) secrets_check: a UTF-16 or undecodable .env is not silently passed: it is detected and reported (behaviour per the user's answer on fail-open vs fail-closed); (b) the viewer's config.py reads .env with utf-8-sig so a BOM does not hide the first key; (c) onvif: Stop is not sent when ContinuousMove already failed on auth or reachability; (d) viewer.py forced stop on POSIX also ends ffmpeg children (process group); (e) nits: unused chained assignment in the BOM test; docs/design/sandbox-tapo-viewer-person-detection.md no longer says the Node tests don't exist. Tests for each.
+- [ ] User decisions (2026-11-30): (1) secrets check fails closed on an unreadable .env (UTF-16, binary, undecodable): it blocks the commit with 'cannot read <file>: re-save it as UTF-8, or commit with SECRETS_CHECK=0', never printing content; tests for UTF-16 and binary .env. (2) The first RTSP auth failure on /stream.mjpg returns 401 auth_failed, like the cached ones (was 503); the page reads the error code, so it keeps working; tests updated.
 
 ## Notes
 
