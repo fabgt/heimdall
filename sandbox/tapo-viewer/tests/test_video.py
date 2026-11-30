@@ -15,6 +15,23 @@ class SplitterTests(unittest.TestCase):
             out += s.feed(data[i:i + 3])
         self.assertEqual(out, [F1, F2])
 
+    def test_soi_split_across_reads_is_not_lost(self):
+        s = video.FrameSplitter()
+        out = s.feed(b"junk\xff") + s.feed(b"\xd8aaa\xff\xd9")
+        self.assertEqual(out, [F1])
+
+    def test_every_split_point_yields_both_frames(self):
+        data = b"\x00" + F1 + b"\x01" + F2
+        for cut in range(1, len(data)):
+            s = video.FrameSplitter()
+            self.assertEqual(s.feed(data[:cut]) + s.feed(data[cut:]), [F1, F2], cut)
+
+    def test_buffer_does_not_grow_on_garbage(self):
+        s = video.FrameSplitter()
+        for _ in range(100):
+            s.feed(b"\x00" * 1000)
+        self.assertLessEqual(len(s._buf), 1)
+
 
 class BuildCommandTests(unittest.TestCase):
     def test_rtsp_io_timeout_before_input(self):

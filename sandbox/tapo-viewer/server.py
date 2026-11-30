@@ -9,6 +9,7 @@ import signal
 import socket
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -20,6 +21,11 @@ BIND_HOST = "127.0.0.1"
 BOUNDARY = "frame"
 STATIC = Path(__file__).resolve().parent / "static"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+AUTH_FAIL_TTL = 60.0  # seconds a camera auth failure is remembered (avoids account lockout)
+BODY_TIMEOUT = 1.0  # seconds a client may stall while sending a request body
+DRAIN_LIMIT = 1024
+MAX_STREAMS = 2  # concurrent ffmpeg processes
+FETCH_SITE_OK = {"same-origin", "none"}
 DIRECTIONS = ("up", "down", "left", "right", "stop", "home")
 
 
@@ -35,7 +41,8 @@ class App:
     """Dependencies of the handler; tests replace the injectable parts."""
 
     def __init__(self, config: cfg.Config, onvif_client=None, stream_factory=None,
-                 ffmpeg_check=video.ffmpeg_available, reachable=tcp_reachable):
+                 ffmpeg_check=video.ffmpeg_available, reachable=tcp_reachable, clock=time.monotonic,
+                 max_streams=MAX_STREAMS):
         self.config = config
         self.onvif = onvif_client or (onvif.OnvifClient(config.host, config.user, config.password)
                                       if config.configured else None)
@@ -43,14 +50,44 @@ class App:
             lambda: video.stream_frames(video.build_command(config.rtsp_url()), config.redact))
         self.ffmpeg_check = ffmpeg_check
         self.reachable = reachable
+        self._clock = clock
+        self.max_streams = max_streams
+        self._streams = threading.BoundedSemaphore(max_streams)
+        self._auth_failed: tuple | None = None  # (credentials key, expiry)
+
+    def _cred_key(self) -> tuple:
+        c = self.config
+        return (c.host, c.user, c.password)
+
+    def auth_failure_cached(self) -> bool:
+        """True while a recent auth failure is remembered for the current credentials."""
+        f = self._auth_failed
+        return bool(f and f[0] == self._cred_key() and self._clock() < f[1])
+
+    def note_auth_failure(self) -> None:
+        self._auth_failed = (self._cred_key(), self._clock() + AUTH_FAIL_TTL)
+
+    def move(self, direction: str) -> None:
+        """PTZ command; raises like OnvifClient.move, but never contacts the camera during a cached auth failure."""
+        if self.auth_failure_cached():
+            raise onvif.OnvifAuthFailed("auth failed (cached)")
+        try:
+            self.onvif.move(direction)
+        except onvif.OnvifAuthFailed:
+            self.note_auth_failure()
+            raise
 
     def ptz_state(self) -> str:
         if self.onvif is None:
             return "not_configured"
+        if self.auth_failure_cached():
+            return "auth_failed"
         try:
             self.onvif.ensure_ready()
+            self._auth_failed = None
             return "ok"
         except onvif.OnvifAuthFailed:
+            self.note_auth_failure()
             return "auth_failed"
         except onvif.OnvifUnreachable:
             return "unreachable"
@@ -89,19 +126,43 @@ def make_handler(app: App):
             self.end_headers()
             self.wfile.write(body)
 
-        def _drain_body(self) -> None:
-            """Read (bounded) the unread request body so closing does not RST the client's reply."""
+        def _read_body(self, n: int) -> bytes:
+            """Read up to n body bytes, giving up after BODY_TIMEOUT seconds of silence (raises OSError)."""
+            self.connection.settimeout(BODY_TIMEOUT)
             try:
-                n = min(int(self.headers.get("Content-Length") or 0), 1024)
-                if n > 0:
-                    self.rfile.read(n)
-            except (ValueError, OSError):
-                pass
+                return self.rfile.read(n)
+            finally:
+                self.connection.settimeout(None)
+
+        def _drain_body(self) -> None:
+            """Read (bounded, time-limited) the unread request body so closing does not RST the client's reply.
+
+            Sets close_connection unless the whole announced body was consumed, so leftover bytes are never
+            parsed as the next request on a keep-alive connection.
+            """
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                self.close_connection = True
+                return
+            if length == 0:
+                return
+            try:
+                got = len(self._read_body(min(length, DRAIN_LIMIT))) if length > 0 else -1
+            except OSError:
+                got = -1
+            if got != length:
+                self.close_connection = True
 
         def _host_ok(self) -> bool:
             host = (self.headers.get("Host") or "").strip()
             name = host if host.endswith("]") else host.rsplit(":", 1)[0]
             return name in LOCAL_HOSTS
+
+        def _site_ok(self) -> bool:
+            """Browsers send Sec-Fetch-Site; refuse cross-site pages that embed our camera views. Absent = non-browser."""
+            site = self.headers.get("Sec-Fetch-Site")
+            return site is None or site.strip().lower() in FETCH_SITE_OK
 
         def _origin_ok(self) -> bool:
             """No Origin (non-browser client) is fine; otherwise it must be our own origin."""
@@ -115,10 +176,19 @@ def make_handler(app: App):
             if not self._host_ok():
                 return self._json(403, {"error": "forbidden_host"})
             path = self.path.split("?", 1)[0]
+            if path in ("/api/status", "/stream.mjpg") and not self._site_ok():
+                return self._json(403, {"error": "forbidden_site"})
             if path in ("/", "/index.html"):
                 body = (STATIC / "index.html").read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif path == "/static/people.js":
+                body = (STATIC / "people.js").read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/javascript; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -131,34 +201,42 @@ def make_handler(app: App):
 
         def do_POST(self):
             if not self._host_ok():
-                self.close_connection = True
                 self._drain_body()
+                self.close_connection = True
                 return self._json(403, {"error": "forbidden_host"})
             if self.path.split("?", 1)[0] != "/api/ptz":
-                self._drain_body()  # keep-alive connection stays in sync
+                self._drain_body()  # closes the connection if the body was not fully read
                 return self._json(404, {"error": "not_found"})
             if not self._origin_ok():
-                self.close_connection = True
                 self._drain_body()
+                self.close_connection = True
                 return self._json(403, {"error": "forbidden_origin"})
             ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
             if ctype != "application/json":
-                self.close_connection = True
                 self._drain_body()
+                self.close_connection = True
                 return self._json(415, {"error": "unsupported_media_type"})
+            body_read = False
             try:
                 length = int(self.headers.get("Content-Length") or 0)
                 if not 0 < length <= 1024:
+                    self._drain_body()
                     raise ValueError
-                direction = json.loads(self.rfile.read(length)).get("direction")
-            except (ValueError, AttributeError):
+                raw = self._read_body(length)
+                body_read = len(raw) == length
+                if not body_read:
+                    raise ValueError
+                direction = json.loads(raw).get("direction")
+            except (ValueError, AttributeError, OSError):
+                if not body_read:
+                    self.close_connection = True  # unread or partial body: never parse leftovers as a request
                 return self._json(400, {"error": "bad_request"})
             if direction not in DIRECTIONS:
                 return self._json(400, {"error": "unknown_direction"})
             if app.onvif is None:
                 return self._json(503, {"error": "not_configured", "missing": app.config.missing()})
             try:
-                app.onvif.move(direction)
+                app.move(direction)
             except onvif.OnvifAuthFailed:
                 return self._json(401, {"error": "auth_failed"})
             except onvif.OnvifUnreachable:
@@ -174,7 +252,13 @@ def make_handler(app: App):
                 return self._json(503, {"error": "ffmpeg_missing"})
             if not app.config.configured:
                 return self._json(503, {"error": "not_configured", "missing": app.config.missing()})
-            frames = app.stream_factory()
+            if not app._streams.acquire(blocking=False):
+                return self._json(503, {"error": "busy"})
+            try:
+                frames = app.stream_factory()
+            except BaseException:
+                app._streams.release()
+                raise
             try:
                 try:
                     first = next(frames)
@@ -201,6 +285,7 @@ def make_handler(app: App):
                 pass  # client went away (BrokenPipe, ConnectionReset)
             finally:
                 frames.close()  # kills ffmpeg
+                app._streams.release()
 
     return Handler
 

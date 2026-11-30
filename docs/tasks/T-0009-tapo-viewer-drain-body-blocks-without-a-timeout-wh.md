@@ -2,7 +2,7 @@
 id: T-0009
 title: Tapo viewer: _drain_body blocks without a timeout when the client never sends the announced body
 owner: senior-developer
-status: review
+status: done
 priority: P2
 from: senior-tester
 verify: senior-tester
@@ -28,3 +28,4 @@ Found verifying T-0005. server._drain_body() calls rfile.read(min(Content-Length
 ## Result
 
 server.py: new _read_body (socket timeout BODY_TIMEOUT=1 s) used by _drain_body and the JSON body read; _drain_body now sets close_connection unless the whole announced body was consumed (also invalid Content-Length), and 400/404/403/415 paths use it, so T-0011's close criterion is covered by the same code. Tests: StalledBodyTests (5) in test_server: 415/403/404 with unsent 500-byte or huge Content-Length body replies in <2 s, short JSON body gets 400 quickly, leftover bytes after an unread body are not parsed (single response, then close). test_early_reply_with_body_already_sent_is_readable still passes. Python suite 83 OK. Not committed.
+Verified by senior-tester: StalledBodyTests (5) pass; live raw-socket on port 8095: 500-byte and 99999999999999999999 Content-Length with no body -> 415 in 1.0 s then close. test_early_reply_with_body_already_sent_is_readable passes. Full suite 97 OK x10.

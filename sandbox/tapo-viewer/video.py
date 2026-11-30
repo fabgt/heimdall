@@ -28,7 +28,8 @@ class FrameSplitter:
         while True:
             start = self._buf.find(SOI)
             if start < 0:
-                self._buf = b""
+                # keep a trailing 0xFF: its 0xD8 may arrive in the next read
+                self._buf = self._buf[-1:] if self._buf.endswith(SOI[:1]) else b""
                 break
             end = self._buf.find(EOI, start + 2)
             if end < 0:

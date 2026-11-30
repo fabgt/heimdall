@@ -26,6 +26,7 @@ SPEED = 0.5
 MOVE_SECONDS = 0.4
 VECTORS = {"up": (0.0, SPEED), "down": (0.0, -SPEED), "left": (-SPEED, 0.0), "right": (SPEED, 0.0)}
 REL_STEP = 0.1
+SKEW_CHANGE = timedelta(seconds=2)  # camera time has 1 s resolution; smaller differences are jitter
 
 
 class OnvifError(Exception):
@@ -123,7 +124,9 @@ class OnvifClient:
             raise OnvifError(f"SOAP fault (HTTP {status})")
         return root
 
-    def _sync_clock(self) -> None:
+    def _sync_clock(self) -> bool:
+        """Adopt the camera's clock. True if the offset changed noticeably (so a retry can help)."""
+        old = self._offset
         root = self._call(self.device_url, f'<GetSystemDateAndTime xmlns="{NS_TDS}"/>', auth=False)
         utc = next(iter(_find_all(root, "UTCDateTime")), None)
         if utc is None:
@@ -131,18 +134,25 @@ class OnvifClient:
 
         def num(n: str) -> int:
             return int(next(e.text for e in _find_all(utc, n)))
-        cam = datetime(num("Year"), num("Month"), num("Day"), num("Hour"), num("Minute"),
-                       num("Second"), tzinfo=timezone.utc)
+        try:
+            cam = datetime(num("Year"), num("Month"), num("Day"), num("Hour"), num("Minute"),
+                           num("Second"), tzinfo=timezone.utc)
+        except (StopIteration, TypeError, ValueError, OverflowError) as exc:
+            raise OnvifError("malformed camera time") from exc
         self._offset = cam - datetime.now(timezone.utc)
+        return abs(self._offset - old) >= SKEW_CHANGE
 
     def _authed(self, url: str, body: str) -> ET.Element:
         try:
             return self._call(url, body)
         except OnvifAuthFailed:
             # Possibly clock skew: adopt the camera's time and retry once.
+            # Retry only if the offset really changed: a wrong password costs at most one extra login.
             try:
-                self._sync_clock()
+                changed = self._sync_clock()
             except OnvifError:
+                raise OnvifAuthFailed("auth failed") from None
+            if not changed:
                 raise OnvifAuthFailed("auth failed") from None
             return self._call(url, body)
 

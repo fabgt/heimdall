@@ -144,6 +144,66 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(onvif.OnvifUnsupported):
             client(cam).move("up")
 
+def logins(cam):
+    """Number of authenticated requests (each one is a login attempt the camera can count)."""
+    return sum(1 for _, b in cam.calls if "UsernameToken" in b)
+
+
+def time_now_response():
+    from datetime import datetime, timezone
+    n = datetime.now(timezone.utc)
+    return TIME.replace("<tt:Hour>1<", f"<tt:Hour>{n.hour}<").replace("<tt:Minute>2<", f"<tt:Minute>{n.minute}<")         .replace("<tt:Second>3<", f"<tt:Second>{n.second}<").replace("2020", str(n.year))         .replace("<tt:Month>1<", f"<tt:Month>{n.month}<").replace("<tt:Day>2<", f"<tt:Day>{n.day}<")
+
+
+class LoginBudgetTests(unittest.TestCase):
+    def test_wrong_password_correct_clock_costs_one_login(self):
+        cam = FakeCamera({"GetCapabilities": (401, ""), "GetSystemDateAndTime": (200, time_now_response())})
+        with self.assertRaises(onvif.OnvifAuthFailed):
+            client(cam).ensure_ready()
+        self.assertEqual(logins(cam), 1)
+
+    def test_wrong_password_skewed_clock_costs_at_most_two_logins(self):
+        cam = FakeCamera({"GetCapabilities": (401, ""), "GetSystemDateAndTime": (200, TIME)})
+        with self.assertRaises(onvif.OnvifAuthFailed):
+            client(cam).ensure_ready()
+        self.assertEqual(logins(cam), 2)
+
+    def test_second_attempt_with_known_offset_does_not_retry(self):
+        cam = FakeCamera({"GetCapabilities": (401, ""), "GetSystemDateAndTime": (200, TIME)})
+        c = client(cam)
+        for _ in range(2):
+            with self.assertRaises(onvif.OnvifAuthFailed):
+                c.ensure_ready()
+        self.assertEqual(logins(cam), 3)  # 2 for the first attempt, 1 for the second (offset unchanged)
+
+
+class MalformedTimeTests(unittest.TestCase):
+    def sync(self, response):
+        cam = FakeCamera({"GetSystemDateAndTime": (200, response)})
+        client(cam)._sync_clock()
+
+    def test_missing_field_raises_onvif_error(self):
+        self.sync_bad(TIME.replace("<tt:Minute>2</tt:Minute>", ""))
+
+    def test_non_integer_raises_onvif_error(self):
+        self.sync_bad(TIME.replace("<tt:Year>2020<", "<tt:Year>abcd<"))
+
+    def test_out_of_range_raises_onvif_error(self):
+        self.sync_bad(TIME.replace("<tt:Month>1<", "<tt:Month>13<"))
+
+    def test_empty_field_raises_onvif_error(self):
+        self.sync_bad(TIME.replace("<tt:Day>2</tt:Day>", "<tt:Day/>"))
+
+    def sync_bad(self, response):
+        with self.assertRaises(onvif.OnvifError):
+            self.sync(response)
+
+    def test_malformed_time_during_auth_retry_is_an_auth_failure_not_a_crash(self):
+        cam = FakeCamera({"GetCapabilities": (401, ""),
+                          "GetSystemDateAndTime": (200, TIME.replace("<tt:Year>2020<", "<tt:Year>x<"))})
+        with self.assertRaises(onvif.OnvifAuthFailed):
+            client(cam).ensure_ready()
+
 
 if __name__ == "__main__":
     unittest.main()
