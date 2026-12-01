@@ -143,6 +143,12 @@ def make_handler(app: App):
         def log_message(self, fmt, *args):  # redacted access log
             sys.stderr.write(app.config.redact("%s - %s\n" % (self.address_string(), fmt % args)))
 
+        def log_request(self, code="-", size="-"):
+            # the page reports detections every 500 ms while a person is in view: log only failures
+            if self.command == "POST" and self.path.split("?", 1)[0] == "/api/detection" and code == 200:
+                return
+            super().log_request(code, size)
+
         def _json(self, code: int, payload: dict) -> None:
             body = json.dumps(payload).encode()
             self.send_response(code)

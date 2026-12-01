@@ -4,6 +4,7 @@ Timeline for one snapshot:
     detection at t  ->  frame saved at t + DELAY  ->  detections ignored until (save time) + COOLDOWN
 Detections that arrive while a snapshot is pending or during the cooldown are ignored (not queued).
 If no fresh frame is available when the timer fires, nothing is saved and no cooldown starts.
+After each save, the oldest person-*.jpg files beyond MAX_FILES are deleted (no other file is touched).
 
 Pure logic with injectable clock, timer and wall clock, so tests need no real time or disk layout.
 """
@@ -19,6 +20,7 @@ from typing import Callable
 DELAY = 1.0  # seconds between the detection and the picture
 COOLDOWN = 5.0  # seconds after a picture during which detections are ignored
 MAX_FRAME_AGE = 2.0  # a frame older than this is not saved (stream stalled or closed)
+MAX_FILES = 1000  # snapshots kept; at ~6 s apart this is about 1.7 h of continuous presence
 DEFAULT_DIR = Path(__file__).resolve().parent / "snapshots"  # gitignored
 
 
@@ -53,10 +55,13 @@ class SnapshotScheduler:
     def __init__(self, latest: LatestFrame, folder: Path = DEFAULT_DIR, delay: float = DELAY,
                  cooldown: float = COOLDOWN, clock: Callable[[], float] = time.monotonic,
                  timer: Callable[[float, Callable[[], None]], object] | None = None,
-                 wall: Callable[[], datetime.datetime] = datetime.datetime.now):
+                 wall: Callable[[], datetime.datetime] = datetime.datetime.now, max_files: int = MAX_FILES,
+                 log: Callable[[str], None] | None = None):
         self.latest = latest
         self.folder = Path(folder)
         self.delay, self.cooldown = delay, cooldown
+        self.max_files = max_files
+        self._log = log or (lambda msg: print(msg, file=sys.stderr))
         self._clock, self._wall = clock, wall
         self._timer = timer or self._thread_timer
         self._lock = threading.Lock()
@@ -102,11 +107,22 @@ class SnapshotScheduler:
             with self._lock:
                 self.saved.append(path)
                 self._quiet_until = self._clock() + self.cooldown
+            self._log(f"snapshot saved: {path.name}")
+            self._prune()
         except OSError as exc:
-            print(f"warning: snapshot not saved: {exc.strerror or exc}", file=sys.stderr)
+            self._log(f"warning: snapshot not saved: {exc.strerror or exc}")
         finally:
             with self._lock:
                 self._pending = None
+
+    def _prune(self) -> None:
+        """Delete the oldest person-*.jpg beyond max_files. Names sort chronologically (snapshot_name)."""
+        files = sorted(f for f in self.folder.glob("person-*.jpg") if f.is_file())
+        for old in files[:max(0, len(files) - self.max_files)]:
+            try:
+                old.unlink()
+            except OSError as exc:
+                self._log(f"warning: old snapshot not deleted: {exc.strerror or exc}")
 
     def cancel(self) -> None:
         """Cancel a pending picture (server shutdown)."""

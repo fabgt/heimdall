@@ -135,5 +135,10 @@ is in `snapshots.py` (tests: `tests/test_snapshots.py`):
 - if no frame newer than 2 s exists when the timer fires (stream closed or stalled), nothing is saved and no cooldown starts.
 
 Files: `sandbox/tapo-viewer/snapshots/person-YYYYMMDD-HHMMSS-mmm.jpg` (local time), the JPEG exactly as streamed. The folder and every
-`person-*.jpg` are **gitignored: never commit them** (real camera images). Nothing is deleted automatically: clean the folder yourself.
+`person-*.jpg` are **gitignored: never commit them** (real camera images).
 Detection runs in the browser, so snapshots are taken only while the page is open and its tab visible.
+
+- **Cap:** at most 1000 snapshots are kept (`MAX_FILES` in `snapshots.py`, about 1.7 h of someone in view). After each save the oldest
+  `person-*.jpg` files in the folder beyond the cap are deleted; no other file is touched. Copy pictures elsewhere to keep them.
+- **Log:** each saved picture logs one line, `snapshot saved: <file name>`, to stderr. Successful `/api/detection` requests (every 500 ms
+  while a person is in view) are not written to the access log; failed ones (400, 403, 415) are.

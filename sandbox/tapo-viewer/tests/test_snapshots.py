@@ -1,6 +1,4 @@
-import contextlib
 import datetime
-import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,8 +43,9 @@ class SchedulerTests(unittest.TestCase):
         self.clock, self.timer = Clock(), ManualTimer()
         self.latest = snapshots.LatestFrame(clock=self.clock)
         self.wall = datetime.datetime(2026, 12, 1, 14, 23, 5, 123456)
+        self.logs = []
         self.sched = snapshots.SnapshotScheduler(self.latest, self.folder, clock=self.clock,
-                                                 timer=self.timer, wall=lambda: self.wall)
+                                                 timer=self.timer, wall=lambda: self.wall, log=self.logs.append)
 
     def fire(self):
         self.timer.calls[-1].fn()
@@ -119,12 +118,66 @@ class SchedulerTests(unittest.TestCase):
         self.folder.parent.joinpath("snaps").write_bytes(b"")  # a file where the folder should be
         self.latest.put(helpers.FRAME)
         self.sched.on_detection(1)
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            self.fire()
-        self.assertIn("snapshot not saved", err.getvalue())
+        self.fire()
+        self.assertTrue(any("snapshot not saved" in m for m in self.logs))
         self.assertEqual(self.sched.saved, [])
         self.assertEqual(self.sched.on_detection(1), "scheduled")
+
+    def test_saved_picture_is_logged_once_with_its_name_only(self):
+        self.latest.put(helpers.FRAME)
+        self.sched.on_detection(1)
+        self.fire()
+        self.assertEqual(self.logs, ["snapshot saved: person-20261201-142305-123.jpg"])
+
+    def test_default_cap_is_1000(self):
+        self.assertEqual(snapshots.MAX_FILES, 1000)
+        self.assertEqual(self.sched.max_files, 1000)
+
+    def test_oldest_snapshots_beyond_cap_are_deleted(self):
+        self.sched.max_files = 3
+        self.folder.mkdir(parents=True)
+        old = [f"person-20261130-0000{i}0-000.jpg" for i in range(4)]  # older than the new picture
+        for name in old:
+            (self.folder / name).write_bytes(b"old")
+        self.latest.put(helpers.FRAME)
+        self.sched.on_detection(1)
+        self.fire()
+        kept = sorted(f.name for f in self.folder.iterdir())
+        self.assertEqual(kept, [old[2], old[3], "person-20261201-142305-123.jpg"])
+
+    def test_prune_never_touches_other_files(self):
+        self.sched.max_files = 1
+        self.folder.mkdir(parents=True)
+        others = ["notes.txt", "a-person-1.jpg", "person-1.png", "keep.jpg"]
+        for name in others:
+            (self.folder / name).write_bytes(b"x")
+        (self.folder / "person-20261130-000000-000.jpg").write_bytes(b"old")
+        (self.folder / "person-sub.jpg").mkdir()  # a directory matching the pattern is not deleted
+        self.latest.put(helpers.FRAME)
+        self.sched.on_detection(1)
+        self.fire()
+        names = {f.name for f in self.folder.iterdir()}
+        self.assertEqual(names, set(others) | {"person-sub.jpg", "person-20261201-142305-123.jpg"})
+
+    def test_prune_error_is_logged_and_picture_still_saved(self):
+        self.sched.max_files = 1
+        self.folder.mkdir(parents=True)
+        (self.folder / "person-20261130-000000-000.jpg").write_bytes(b"old")
+        real_unlink = Path.unlink
+
+        def failing_unlink(path, *a, **k):
+            raise PermissionError(13, "Permission denied")
+
+        Path.unlink = failing_unlink
+        try:
+            self.latest.put(helpers.FRAME)
+            self.sched.on_detection(1)
+            self.fire()
+        finally:
+            Path.unlink = real_unlink
+        self.assertEqual(len(self.sched.saved), 1)
+        self.assertIn("warning: old snapshot not deleted: Permission denied", self.logs)
+        self.assertEqual(self.sched.on_detection(1), "cooldown")  # the save counted
 
     def test_default_folder_is_gitignored_path(self):
         self.assertEqual(snapshots.DEFAULT_DIR, Path(snapshots.__file__).resolve().parent / "snapshots")
@@ -135,7 +188,7 @@ class RealTimerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             latest = snapshots.LatestFrame()
             latest.put(helpers.FRAME)
-            sched = snapshots.SnapshotScheduler(latest, Path(tmp), delay=0.05)
+            sched = snapshots.SnapshotScheduler(latest, Path(tmp), delay=0.05, log=lambda m: None)
             sched.on_detection(1)
             handle = sched._pending
             handle.join(2)
