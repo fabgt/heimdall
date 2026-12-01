@@ -25,6 +25,7 @@ Code review of 5c85494 (report .reviews/20261130-205827-pre-push-5c85494.html): 
 - [ ] The early-exit JSON summary has the same shape as the normal one, and reports the leak check as not run
 - [ ] Unusual inputs (odd status shapes, bad numbers) give a FAIL row, not an uncaught AttributeError/ValueError
 - [ ] Tests for each; sandbox suites pass with python -W error; file scan shows no NUL/CR/non-ASCII
+- [ ] Added from the main merge review (.reviews/20261130-210710-pre-push-2d08e39.html): smoke.py closes the stream's underlying socket explicitly (response.close() or the raw socket), not only conn.close(), so the slot is freed without waiting for garbage collection; test asserts the server sees the disconnect. README usage line lists --env-file and the tuning flags (--max-first-frame, --min-fps, --log, --save-frame, --no-move).
 
 ## Notes
 
