@@ -700,6 +700,16 @@ class DetectionPageTests(ServerCase):
         tick = module[module.index("async function tick()"):]
         self.assertIn("if(persons.length>0)reportDetection(persons.length);", tick)
 
+    def test_detection_runs_on_full_resolution_frame_not_on_the_img(self):
+        """tf.js sizes an <img> by its displayed size: boxes would be in screen units and drawn shrunk to the top-left."""
+        self.start()
+        html = self.request("GET", "/")[1].decode()
+        module = html[html.index('<script type="module">'):html.index("</html>")]
+        self.assertNotIn("model.detect(vid", module)
+        self.assertIn("model.detect(frame,", module)
+        self.assertIn("frameCtx.drawImage(vid,0,0,nw,nh)", module)
+        self.assertIn("lastNatural=[nw,nh]", module)
+
 
 if __name__ == "__main__":
     unittest.main()

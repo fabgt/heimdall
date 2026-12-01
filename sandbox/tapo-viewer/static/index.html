@@ -87,6 +87,7 @@ const nowEl=document.getElementById("now"),peakEl=document.getElementById("peak"
   boxesEl=document.getElementById("boxes"),overlay=document.getElementById("overlay"),vid=document.getElementById("video");
 const INTERVAL_MS=500,LOAD_TIMEOUT_MS=30000,MAX_FAILS=3;
 let stopped=false,counter=null,lastBoxes=[],lastNatural=[0,0];
+const frame=document.createElement("canvas"),frameCtx=frame.getContext("2d"); // never added to the page
 function clearOverlay(){const c=overlay.getContext("2d");c.clearRect(0,0,overlay.width,overlay.height);}
 function unavailable(reason){
   stopped=true;clearOverlay();
@@ -140,10 +141,16 @@ async function main(){
     try{
       if(document.hidden)return;
       if(!vid.complete||vid.naturalWidth===0){noVideo();return;}
-      const preds=await model.detect(vid,20,0.5);
+      // tf.js sizes an <img> by its displayed size, so boxes came back in screen units. Detect on a copy of the frame at
+      // full camera resolution instead: boxes are then in camera pixels, which drawBoxes scales to the displayed size.
+      const nw=vid.naturalWidth,nh=vid.naturalHeight;
+      if(frame.width!==nw)frame.width=nw;
+      if(frame.height!==nh)frame.height=nh;
+      frameCtx.drawImage(vid,0,0,nw,nh);
+      const preds=await model.detect(frame,20,0.5);
       fails=0;
       const persons=filterPersons(preds,0.5);
-      lastBoxes=persons;lastNatural=[vid.naturalWidth,vid.naturalHeight];
+      lastBoxes=persons;lastNatural=[nw,nh];
       if(persons.length>0)reportDetection(persons.length);
       show(counter.push(persons.length));drawBoxes();
     }catch(e){
