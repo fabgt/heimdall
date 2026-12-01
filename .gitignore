@@ -227,3 +227,7 @@ __marimo__/
 
 # Local kanban view (tools/tasks/board.py)
 .kanban/
+
+# Tapo viewer person snapshots (camera images: never commit)
+sandbox/tapo-viewer/snapshots/
+person-*.jpg

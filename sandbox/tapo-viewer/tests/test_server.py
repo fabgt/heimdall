@@ -2,6 +2,7 @@ import http.client
 import json
 import threading
 import unittest
+import urllib.parse
 
 import helpers
 import config
@@ -407,6 +408,44 @@ class IndexPageTests(ServerCase):
             self.assertIn(text, html)
         self.assertIn("/static/people.js", html)
 
+    def test_logo_svg_present_and_labelled(self):
+        import re
+        html = self.page()
+        m = re.search(r"<svg\b[^>]*>", html)
+        self.assertIsNotNone(m)
+        self.assertIn('role="img"', m.group(0))
+        self.assertRegex(m.group(0), r'aria-label="[^"]*Heimdall[^"]*"')
+        for text in ("HEIMDALL", "SURVEILLANCE CONSOLE"):
+            self.assertIn(">" + text + "<", html)
+        self.assertNotIn("<image", html)
+        self.assertNotIn("<img src", html)
+
+    def test_favicon_is_inline_data_uri(self):
+        import re
+        html = self.page()
+        m = re.search(r'<link rel="icon"[^>]*href="([^"]+)"', html)
+        self.assertIsNotNone(m)
+        self.assertTrue(m.group(1).startswith("data:image/svg+xml,"))
+
+    def test_no_font_files_or_extra_origins(self):
+        import re
+        html = self.page()
+        self.assertNotIn("@import", html)
+        self.assertNotIn("@font-face", html)
+        self.assertIsNone(re.search(r"\.(woff2?|ttf|otf|eot)\b", html, re.I))
+        origins = set(re.findall(r"https?://([^/\s\"')]+)", html))
+        # www.w3.org is only the SVG namespace string inside the favicon data URI
+        favicon = re.search(r'<link rel="icon"[^>]*href="([^"]+)"', html).group(1)
+        rest = html.replace(favicon, "")
+        self.assertEqual(set(re.findall(r"https?://([^/\s\"')]+)", rest)), {"cdn.jsdelivr.net"})
+        self.assertLessEqual(origins, {"cdn.jsdelivr.net", "www.w3.org"})
+        self.assertIsNone(re.search(r"https?:", urllib.parse.unquote(favicon).replace("http://www.w3.org/2000/svg", "")))
+
+    def test_viewport_and_responsive_layout(self):
+        html = self.page()
+        self.assertIn('name="viewport"', html)
+        self.assertIn("@media", html)
+
     def test_no_detection_data_leaves_browser(self):
         html = self.page()
         for word in ("localStorage", "indexedDB", "sendBeacon", "XMLHttpRequest"):
@@ -627,6 +666,88 @@ class StreamTests(ServerCase):
         self.assertIn(b"200", sock.recv(200))
         sock.close()
         self.assertTrue(proc.terminated.wait(5), "ffmpeg was not terminated after client disconnect")
+
+
+class StubScheduler:
+    def __init__(self):
+        self.calls, self.cancelled = [], False
+
+    def on_detection(self, persons):
+        self.calls.append(persons)
+        return "scheduled"
+
+    def cancel(self):
+        self.cancelled = True
+
+
+class DetectionTests(ServerCase):
+    def detect(self, body, headers=None):
+        h = {"Content-Type": "application/json", **(headers or {})}
+        status, data = self.request("POST", "/api/detection", body, h)
+        return status, json.loads(data)
+
+    def test_detection_forwarded_to_scheduler(self):
+        sched = StubScheduler()
+        self.start(snapshot_scheduler=sched)
+        self.assertEqual(self.detect(json.dumps({"persons": 2})), (200, {"snapshot": "scheduled"}))
+        self.assertEqual(sched.calls, [2])
+
+    def test_bad_persons_400(self):
+        sched = StubScheduler()
+        self.start(snapshot_scheduler=sched)
+        for bad in ({}, {"persons": "1"}, {"persons": -1}, {"persons": 1.5}, {"persons": True}, {"persons": 10**6}):
+            self.assertEqual(self.detect(json.dumps(bad)), (400, {"error": "bad_persons"}), bad)
+        self.assertEqual(self.detect("[1]")[0], 400)
+        self.assertEqual(sched.calls, [])
+
+    def test_foreign_origin_and_wrong_content_type_refused(self):
+        sched = StubScheduler()
+        self.start(snapshot_scheduler=sched)
+        body = json.dumps({"persons": 1})
+        self.assertEqual(self.detect(body, {"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.request("POST", "/api/detection", body, {"Content-Type": "text/plain"})[0], 415)
+        self.assertEqual(sched.calls, [])
+
+    def test_streamed_frames_feed_latest_frame(self):
+        procs = []
+
+        def factory():
+            proc = helpers.FakeProc([helpers.FRAME])
+            procs.append(proc)
+            return video.stream_frames(["ffmpeg"], popen=lambda *a, **k: proc)
+
+        self.start(stream_factory=factory)
+        status, data = self.request("GET", "/stream.mjpg")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.app.latest_frame.get(), helpers.FRAME)
+
+    def test_ptz_still_works_after_refactor(self):
+        self.start(snapshot_scheduler=StubScheduler())
+        self.assertEqual(self.ptz("left"), (200, {"ok": True}))
+        status, j = self.request("POST", "/api/ptz", json.dumps({"x": 1}), {"Content-Type": "application/json"})
+        self.assertEqual(json.loads(j)["error"], "unknown_direction")
+
+
+class DetectionPageTests(ServerCase):
+    def test_page_reports_detections_from_inside_the_detection_script(self):
+        self.start()
+        html = self.request("GET", "/")[1].decode()
+        end = html.index("</html>")
+        self.assertEqual(html[end:].strip(), "</html>")  # nothing after the document
+        module = html[html.index('<script type="module">'):end]
+        self.assertIn('fetch("/api/detection"', module)
+        tick = module[module.index("async function tick()"):]
+        self.assertIn("if(persons.length>0)reportDetection(persons.length);", tick)
+
+    def test_detection_runs_on_full_resolution_frame_not_on_the_img(self):
+        """tf.js sizes an <img> by its displayed size: boxes would be in screen units and drawn shrunk to the top-left."""
+        self.start()
+        html = self.request("GET", "/")[1].decode()
+        module = html[html.index('<script type="module">'):html.index("</html>")]
+        self.assertNotIn("model.detect(vid", module)
+        self.assertIn("model.detect(frame,", module)
+        self.assertIn("frameCtx.drawImage(vid,0,0,nw,nh)", module)
+        self.assertIn("lastNatural=[nw,nh]", module)
 
 
 if __name__ == "__main__":

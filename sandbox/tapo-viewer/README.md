@@ -90,6 +90,7 @@ status, PTZ and stream-retry script (run against a fake DOM).
 | `GET /stream.mjpg` | MJPEG stream (503 JSON error if ffmpeg is missing or the camera fails; after an auth failure, 401 `auth_failed` for 60 s without starting ffmpeg) |
 | `POST /api/ptz` | `{"direction": "up\|down\|left\|right\|stop\|home"}`; `home` returns 501 if unsupported; needs `Content-Type: application/json` (415), foreign `Origin` gets 403 |
 | `GET /api/status` | ffmpeg, camera reachability, PTZ state and `stream_state` (`ok`, `auth_failed`, `unreachable`, `busy`, `unknown`; last stream outcome). No credentials |
+| `POST /api/detection` | `{"persons": <int 0..1000>}` from the page; replies `{"snapshot": "scheduled\|pending\|cooldown\|ignored"}` (see Person snapshots); same 415/403 rules as `/api/ptz`, bad value 400 `bad_persons` |
 
 ## Notes
 
@@ -120,5 +121,25 @@ whether redirects or other origins are involved must be checked in DevTools (Net
 the library, so SRI cannot cover them (accepted for the sandbox). The server sends no Content-Security-Policy; if one is added, allow
 `script-src https://cdn.jsdelivr.net` and `connect-src` for the confirmed model origin(s).
 
-**Privacy:** frames and detection results never leave the browser: no upload, no fetch/XHR carrying them, nothing stored (no localStorage/IndexedDB),
-and no server endpoint for detection. The only new network requests are the two scripts and the model files above.
+**Privacy:** frames never leave the browser: no upload, nothing stored in the browser (no localStorage/IndexedDB). When a person is detected,
+the page sends only the person count to this local server (`POST /api/detection`); the server then saves its own copy of a frame to disk
+(see Person snapshots). Other network requests are only the two scripts and the model files above.
+
+## Person snapshots
+
+The page reports each detection run that finds at least one person (score >= 0.5, raw count, not the smoothed one). The timing logic
+is in `snapshots.py` (tests: `tests/test_snapshots.py`):
+
+- the server saves the **current camera frame 1 s after the detection**, then **ignores detections for 5 s** after the picture;
+- detections while a picture is pending or during the 5 s are dropped, not queued (so pictures are at least 6 s apart while someone stays in view);
+- if no frame newer than 2 s exists when the timer fires (stream closed or stalled), nothing is saved and no cooldown starts.
+
+Files: `sandbox/tapo-viewer/snapshots/person-YYYYMMDD-HHMMSS-mmm.jpg` (local time), the JPEG exactly as streamed. The folder and every
+`person-*.jpg` are **gitignored: never commit them** (real camera images).
+Detection runs in the browser, so snapshots are taken only while the page is open and its tab visible.
+
+- **Cap:** at most 1000 snapshots are kept (`MAX_FILES` in `snapshots.py`, about 1.7 h of someone in view). After each save the oldest
+  `person-*.jpg` files in the folder beyond the cap are deleted; no other file is touched, and the picture just saved never is (oldest is by
+  file name, i.e. local time, so after a DST fall-back or a clock reset the order can be off). Copy pictures elsewhere to keep them.
+- **Log:** each saved picture logs one line, `snapshot saved: <file name>`, to stderr. Successful `/api/detection` requests (every 500 ms
+  while a person is in view) are not written to the access log; failed ones (400, 403, 415) are.
