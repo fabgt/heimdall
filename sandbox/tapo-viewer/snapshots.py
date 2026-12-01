@@ -108,17 +108,25 @@ class SnapshotScheduler:
                 self.saved.append(path)
                 self._quiet_until = self._clock() + self.cooldown
             self._log(f"snapshot saved: {path.name}")
-            self._prune()
+            self._prune(keep=path)  # handles its own errors: the picture is saved whatever happens here
         except OSError as exc:
             self._log(f"warning: snapshot not saved: {exc.strerror or exc}")
         finally:
             with self._lock:
                 self._pending = None
 
-    def _prune(self) -> None:
-        """Delete the oldest person-*.jpg beyond max_files. Names sort chronologically (snapshot_name)."""
-        files = sorted(f for f in self.folder.glob("person-*.jpg") if f.is_file())
-        for old in files[:max(0, len(files) - self.max_files)]:
+    def _prune(self, keep: Path) -> None:
+        """Delete the oldest person-*.jpg beyond max_files, never `keep` (the picture just saved).
+
+        Names sort chronologically (snapshot_name) only while the local clock moves forward; after a DST fall-back
+        or a clock reset the newest name can sort first, which is why the picture just saved is excluded explicitly.
+        """
+        try:
+            others = sorted(f for f in self.folder.glob("person-*.jpg") if f.is_file() and f != keep)
+        except OSError as exc:
+            self._log(f"warning: old snapshots not checked: {exc.strerror or exc}")
+            return
+        for old in others[:max(0, len(others) - max(self.max_files - 1, 0))]:
             try:
                 old.unlink()
             except OSError as exc:

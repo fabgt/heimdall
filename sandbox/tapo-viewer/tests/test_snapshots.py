@@ -179,6 +179,47 @@ class SchedulerTests(unittest.TestCase):
         self.assertIn("warning: old snapshot not deleted: Permission denied", self.logs)
         self.assertEqual(self.sched.on_detection(1), "cooldown")  # the save counted
 
+    def test_picture_just_saved_survives_a_clock_set_back(self):
+        """DST fall-back or clock reset: the new name sorts before older ones but must not be deleted."""
+        self.sched.max_files = 2
+        self.folder.mkdir(parents=True)
+        later = ["person-20261201-150000-000.jpg", "person-20261201-150500-000.jpg"]  # taken before the clock went back
+        for name in later:
+            (self.folder / name).write_bytes(b"old")
+        self.latest.put(helpers.FRAME)
+        self.sched.on_detection(1)
+        self.fire()  # wall clock 14:23:05, sorts first
+        kept = sorted(f.name for f in self.folder.iterdir())
+        self.assertEqual(kept, ["person-20261201-142305-123.jpg", later[1]])
+        self.assertEqual(self.logs, ["snapshot saved: person-20261201-142305-123.jpg"])
+
+    def test_listing_error_during_prune_does_not_say_not_saved(self):
+        self.latest.put(helpers.FRAME)
+        real_glob = Path.glob
+
+        def failing_glob(path, *a, **k):
+            raise PermissionError(13, "Permission denied")
+
+        Path.glob = failing_glob
+        try:
+            self.sched.on_detection(1)
+            self.fire()
+        finally:
+            Path.glob = real_glob
+        self.assertEqual(len(self.sched.saved), 1)
+        self.assertEqual(self.logs, ["snapshot saved: person-20261201-142305-123.jpg",
+                                     "warning: old snapshots not checked: Permission denied"])
+        self.assertEqual(self.sched.on_detection(1), "cooldown")
+
+    def test_cap_of_one_keeps_only_the_new_picture(self):
+        self.sched.max_files = 1
+        self.folder.mkdir(parents=True)
+        (self.folder / "person-20261202-000000-000.jpg").write_bytes(b"old")  # newer name than the new picture
+        self.latest.put(helpers.FRAME)
+        self.sched.on_detection(1)
+        self.fire()
+        self.assertEqual([f.name for f in self.folder.iterdir()], ["person-20261201-142305-123.jpg"])
+
     def test_default_folder_is_gitignored_path(self):
         self.assertEqual(snapshots.DEFAULT_DIR, Path(snapshots.__file__).resolve().parent / "snapshots")
 
