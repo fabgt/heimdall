@@ -138,9 +138,10 @@ Files: `sandbox/tapo-viewer/snapshots/person-YYYYMMDD-HHMMSS-mmm.jpg` (local tim
 `person-*.jpg` are **gitignored: never commit them** (real camera images).
 Detection runs in the browser, so snapshots are taken only while the page is open and its tab visible.
 
-- **Cap:** at most 1000 snapshots are kept (`MAX_FILES` in `snapshots.py`, about 1.7 h of someone in view). After each save the oldest
-  `person-*.jpg` files in the folder beyond the cap are deleted; no other file is touched, and the picture just saved never is (oldest is by
-  file name, i.e. local time, so after a DST fall-back or a clock reset the order can be off). Copy pictures elsewhere to keep them.
+- **Cap:** at most 1000 snapshots are kept (`MAX_FILES` in `snapshots.py`, about 1.7 h of someone in view).
+  Once when the server starts and after each save, the oldest `person-*.jpg` files in the folder beyond the cap are deleted;
+  no other file is touched, and the picture just saved never is (oldest is by file name, i.e. local time, so after a DST
+  fall-back or a clock reset the order can be off). Copy pictures elsewhere to keep them.
 - **Retention:** once when the server starts and on each save, `person-*.jpg` files older than 7 days
   (file modification time, `RETENTION_DAYS` in `snapshots.py`) are deleted too, in addition to the cap.
   Only regular `person-*.jpg` files are touched, never the picture just saved; delete errors are logged.
