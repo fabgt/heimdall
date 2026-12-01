@@ -2,7 +2,7 @@
 id: T-0022
 title: Tapo viewer: person snapshots (1 s after detection, 5 s cooldown)
 owner: senior-developer
-status: review
+status: done
 priority: P3
 from: human
 verify: senior-tester
@@ -31,4 +31,4 @@ Timing logic in snapshots.py (injectable clock/timer). Not yet checked against t
 
 ## Result
 
-<Filled in by the owner when done: what changed (files, commits), how it was verified, follow-up tasks created.>
+Verified by senior-tester at HEAD e736a54 (clean git archive copy): 183 sandbox tests OK (187 OK in the working tree with the unrelated redesign changes). Criteria 1-6 met: in-process end-to-end with fake stream and temp folder: POST persons=2 scheduled, file saved ~1 s later, POST within cooldown replied cooldown, POST after 5 s scheduled and saved; persons=0 ignored; successful POSTs not access-logged. git check-ignore confirms folder and person-x.jpg ignored. index.html at HEAD: reportDetection inside module script, called in tick(), before the closing script tag. Not verified: real camera, real browser/detector.

@@ -2,6 +2,7 @@ import http.client
 import json
 import threading
 import unittest
+import urllib.parse
 
 import helpers
 import config
@@ -406,6 +407,44 @@ class IndexPageTests(ServerCase):
         for text in ("In view now", "Peak since page opened", "Show boxes", "Detection unavailable", "no video"):
             self.assertIn(text, html)
         self.assertIn("/static/people.js", html)
+
+    def test_logo_svg_present_and_labelled(self):
+        import re
+        html = self.page()
+        m = re.search(r"<svg\b[^>]*>", html)
+        self.assertIsNotNone(m)
+        self.assertIn('role="img"', m.group(0))
+        self.assertRegex(m.group(0), r'aria-label="[^"]*Heimdall[^"]*"')
+        for text in ("HEIMDALL", "SURVEILLANCE CONSOLE"):
+            self.assertIn(">" + text + "<", html)
+        self.assertNotIn("<image", html)
+        self.assertNotIn("<img src", html)
+
+    def test_favicon_is_inline_data_uri(self):
+        import re
+        html = self.page()
+        m = re.search(r'<link rel="icon"[^>]*href="([^"]+)"', html)
+        self.assertIsNotNone(m)
+        self.assertTrue(m.group(1).startswith("data:image/svg+xml,"))
+
+    def test_no_font_files_or_extra_origins(self):
+        import re
+        html = self.page()
+        self.assertNotIn("@import", html)
+        self.assertNotIn("@font-face", html)
+        self.assertIsNone(re.search(r"\.(woff2?|ttf|otf|eot)\b", html, re.I))
+        origins = set(re.findall(r"https?://([^/\s\"')]+)", html))
+        # www.w3.org is only the SVG namespace string inside the favicon data URI
+        favicon = re.search(r'<link rel="icon"[^>]*href="([^"]+)"', html).group(1)
+        rest = html.replace(favicon, "")
+        self.assertEqual(set(re.findall(r"https?://([^/\s\"')]+)", rest)), {"cdn.jsdelivr.net"})
+        self.assertLessEqual(origins, {"cdn.jsdelivr.net", "www.w3.org"})
+        self.assertIsNone(re.search(r"https?:", urllib.parse.unquote(favicon).replace("http://www.w3.org/2000/svg", "")))
+
+    def test_viewport_and_responsive_layout(self):
+        html = self.page()
+        self.assertIn('name="viewport"', html)
+        self.assertIn("@media", html)
 
     def test_no_detection_data_leaves_browser(self):
         html = self.page()

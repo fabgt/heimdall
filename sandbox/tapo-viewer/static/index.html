@@ -1,27 +1,94 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Tapo viewer (sandbox)</title>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heimdall Surveillance Console (sandbox)</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22%3E%3Ccircle cx=%22100%22 cy=%22100%22 r=%2297%22 fill=%22%23151a3e%22/%3E%3Ccircle cx=%22100%22 cy=%22100%22 r=%2297%22 fill=%22none%22 stroke=%22%23e9bf62%22 stroke-width=%224%22/%3E%3Ccircle cx=%22100%22 cy=%22100%22 r=%2290%22 fill=%22none%22 stroke=%22%23a8772f%22 stroke-opacity=%22.8%22 stroke-width=%221%22/%3E%3Cg fill=%22none%22 stroke-width=%224%22 stroke-linecap=%22round%22%3E%3Cpath d=%22M44 80A56 56 0 0 1 156 80%22 stroke=%22%23e8604a%22/%3E%3Cpath d=%22M56 80A44 44 0 0 1 144 80%22 stroke=%22%23f4c95a%22/%3E%3Cpath d=%22M68 80A32 32 0 0 1 132 80%22 stroke=%22%2355aee0%22/%3E%3C/g%3E%3Cg fill=%22%23e9bf62%22%3E%3Cpath d=%22M90 88L100 78L110 88Z%22/%3E%3Crect x=%2292%22 y=%2288%22 width=%2216%22 height=%224%22/%3E%3Cpath d=%22M95 92H105L107 113H93Z%22/%3E%3Crect x=%2272%22 y=%22113%22 width=%2256%22 height=%222%22/%3E%3C/g%3E%3Crect x=%2298%22 y=%2299%22 width=%224%22 height=%226%22 fill=%22%23151a3e%22/%3E%3Cg fill=%22%23e9bf62%22 text-anchor=%22middle%22 font-family=%22system-ui,Segoe UI,Helvetica,Arial,sans-serif%22 font-weight=%22400%22%3E%3Ctext x=%22102.5%22 y=%22141%22 font-size=%2219%22 letter-spacing=%225%22%3EHEIMDALL%3C/text%3E%3Ctext x=%22101%22 y=%22158%22 font-size=%227%22 letter-spacing=%222%22 fill=%22%23cbbfa4%22%3ESURVEILLANCE CONSOLE%3C/text%3E%3C/g%3E%3C/svg%3E">
 <style>
-body{font-family:sans-serif;background:#111;color:#eee;margin:0;padding:1rem;text-align:center}
-#video{max-width:100%;max-height:70vh;background:#000;min-height:120px}
-#banner{padding:.5rem;margin:.5rem auto;max-width:640px;border-radius:4px;background:#2a2a2a}
-#banner.err{background:#7a1f1f}
-#stage{position:relative;display:inline-block;line-height:0}
+:root{--night:#0b0e26;--indigo:#161a3e;--panel:rgba(22,24,58,.86);--line:#5a4a2a;--gold:#e9bf62;--gold-light:#ffd98a;--bronze:#a8772f;
+--ink:#f4ecdb;--dim:#cbbfa4;--cape:#6e2a63;--cape-light:#8a3a7c;--sunset:#e8834a;
+--bifrost:linear-gradient(90deg,#e0503c,#f08a3c,#f4c95a,#6cc08a,#45a6d8,#6d5fd0,#a35cc8)}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-weight:300;line-height:1.5;
+background:
+radial-gradient(1px 1px at 12% 18%,#fff 60%,transparent),radial-gradient(1px 1px at 27% 8%,#fff 60%,transparent),
+radial-gradient(1.5px 1.5px at 44% 22%,#ffe9b0 60%,transparent),radial-gradient(1px 1px at 63% 12%,#fff 60%,transparent),
+radial-gradient(1px 1px at 78% 26%,#fff 60%,transparent),radial-gradient(1.5px 1.5px at 91% 9%,#cfe3ff 60%,transparent),
+radial-gradient(1px 1px at 5% 42%,#fff 60%,transparent),radial-gradient(1px 1px at 36% 38%,#fff 60%,transparent),
+radial-gradient(1px 1px at 86% 44%,#fff 60%,transparent),radial-gradient(1px 1px at 55% 33%,#ffe9b0 60%,transparent),
+radial-gradient(ellipse 90% 60% at 50% 115%,rgba(232,131,74,.38),transparent 70%),
+radial-gradient(ellipse 70% 50% at 85% 0%,rgba(110,42,99,.35),transparent 70%),
+linear-gradient(180deg,#0b0e26 0%,#161a3e 55%,#2a1f3f 100%);
+background-attachment:fixed}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.6;background-size:260px 260px;background-image:radial-gradient(1px 1px at 18px 26px,#fff 50%,transparent),radial-gradient(1px 1px at 142px 78px,#ffe9b0 50%,transparent),radial-gradient(1.4px 1.4px at 88px 164px,#fff 50%,transparent),radial-gradient(1px 1px at 206px 198px,#cfe3ff 50%,transparent),radial-gradient(1px 1px at 58px 228px,#fff 50%,transparent),radial-gradient(1px 1px at 236px 34px,#fff 50%,transparent),radial-gradient(1.2px 1.2px at 174px 132px,#fff 50%,transparent)}
+header{position:relative;background:linear-gradient(180deg,rgba(11,14,38,.95),rgba(22,26,62,.92));box-shadow:0 4px 24px rgba(0,0,0,.45)}
+header::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--bifrost);box-shadow:0 0 14px rgba(244,201,90,.45)}
+.bar{max-width:1200px;margin:0 auto;padding:.75rem 1.5rem;display:flex;align-items:center;gap:1rem}
+.logo{width:56px;height:56px;flex:none;display:block;filter:drop-shadow(0 0 6px rgba(233,191,98,.35))}
+.word{display:flex;flex-direction:column;line-height:1.2}
+.word b{font-weight:400;font-size:1.35rem;letter-spacing:.42em;text-transform:uppercase;color:var(--gold);text-shadow:0 0 12px rgba(233,191,98,.35)}
+.word small{font-size:.7rem;letter-spacing:.34em;text-transform:uppercase;color:var(--dim);margin-top:.25rem}
+.layout{max-width:1200px;margin:0 auto;padding:1.5rem;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:1.5rem;align-items:start}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:1.25rem;
+box-shadow:0 6px 24px rgba(0,0,0,.4),inset 0 1px 0 rgba(233,191,98,.18);backdrop-filter:blur(2px)}
+h2{margin:0 0 1rem;font-size:.72rem;font-weight:500;letter-spacing:.3em;text-transform:uppercase;color:var(--gold);
+padding-bottom:.5rem;border-bottom:1px solid;border-image:linear-gradient(90deg,var(--bronze),transparent) 1}
+.side{display:flex;flex-direction:column;gap:1.5rem}
+.side section{margin:0}
+.main{text-align:center;padding:1rem}
+#stage{position:relative;display:inline-block;line-height:0;max-width:100%;border-radius:6px;overflow:hidden;
+border:1px solid var(--bronze);box-shadow:0 0 0 1px rgba(0,0,0,.5),0 0 22px rgba(233,191,98,.18)}
+#video{display:block;max-width:100%;max-height:70vh;background:#080a1c;min-height:120px;color:var(--dim)}
 #overlay{position:absolute;left:0;top:0;pointer-events:none}
-#people{margin:.5rem auto;font-size:1.2rem}
-#people span{margin:0 .8rem}
-.pad{display:grid;grid-template-columns:repeat(3,4rem);grid-gap:.4rem;justify-content:center;margin:1rem auto}
-button{font-size:1.4rem;padding:.6rem;cursor:pointer}
+#banner{padding:.6rem .8rem;border-radius:6px;background:rgba(11,14,38,.7);border:1px solid var(--line);font-size:.9rem;font-weight:400;color:var(--ink);overflow-wrap:anywhere}
+#banner.err{background:#7a1f1f;border-color:#d0674a;color:#fff}
+#retry{margin-top:1rem}
+.pad{display:grid;grid-template-columns:repeat(3,3.5rem);gap:.5rem;justify-content:center;margin:0 auto}
+button{font:inherit;font-size:1.3rem;min-height:3.5rem;padding:.4rem .9rem;cursor:pointer;color:var(--gold-light);
+background:linear-gradient(180deg,#262252,#17163a);border:1px solid var(--bronze);border-radius:8px;
+box-shadow:0 2px 6px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,217,138,.15);transition:background .15s,border-color .15s,box-shadow .15s}
+button:hover{background:linear-gradient(180deg,#3a2a5e,#2a1f4a);border-color:var(--gold);box-shadow:0 0 10px rgba(233,191,98,.35)}
+button:active{background:var(--cape);border-color:var(--gold-light)}
+#retry{font-size:.85rem;min-height:2.5rem;letter-spacing:.15em;text-transform:uppercase}
+:focus-visible{outline:2px solid var(--gold-light);outline-offset:2px}
+.hint{margin:1rem 0 0;font-size:.75rem;color:var(--dim);text-align:center}
+#people{display:grid;gap:.5rem;font-size:.95rem}
+#people .row{display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;border-bottom:1px solid var(--line);padding-bottom:.4rem}
+#people b{font-weight:500;font-size:1.15rem;color:var(--gold-light);text-align:right}
+#people label{display:flex;align-items:center;gap:.6rem;cursor:pointer;margin-top:.4rem;font-size:.9rem}
+#boxes{width:1.1rem;height:1.1rem;accent-color:var(--gold);cursor:pointer}
+@media (max-width:820px){
+ .layout{grid-template-columns:minmax(0,1fr);padding:1rem;gap:1rem}
+ .bar{padding:.6rem 1rem}
+ .word b{font-size:1.05rem;letter-spacing:.3em}
+ .word small{font-size:.62rem;letter-spacing:.24em}
+}
 </style></head><body>
-<h1>Tapo viewer</h1>
-<div id="banner">Checking status...</div>
+<header><div class="bar">
+<svg class="logo" viewBox="0 0 200 200" role="img" aria-label="Heimdall Surveillance Console logo"><circle cx="100" cy="100" r="97" fill="#151a3e"/><circle cx="100" cy="100" r="97" fill="none" stroke="#e9bf62" stroke-width="4"/><circle cx="100" cy="100" r="90" fill="none" stroke="#a8772f" stroke-opacity=".8" stroke-width="1"/><g fill="none" stroke-width="4" stroke-linecap="round"><path d="M44 80A56 56 0 0 1 156 80" stroke="#e8604a"/><path d="M56 80A44 44 0 0 1 144 80" stroke="#f4c95a"/><path d="M68 80A32 32 0 0 1 132 80" stroke="#55aee0"/></g><g fill="#e9bf62"><path d="M90 88L100 78L110 88Z"/><rect x="92" y="88" width="16" height="4"/><path d="M95 92H105L107 113H93Z"/><rect x="72" y="113" width="56" height="2"/></g><rect x="98" y="99" width="4" height="6" fill="#151a3e"/><g fill="#e9bf62" text-anchor="middle" font-family="system-ui,Segoe UI,Helvetica,Arial,sans-serif" font-weight="400"><text x="102.5" y="141" font-size="19" letter-spacing="5">HEIMDALL</text><text x="101" y="158" font-size="7" letter-spacing="2" fill="#cbbfa4">SURVEILLANCE CONSOLE</text></g></svg>
+<div class="word"><b>Heimdall</b><small>Surveillance console</small></div>
+</div></header>
+<div class="layout">
+<section class="main" aria-label="Live video">
 <div id="stage"><img id="video" alt="live video"><canvas id="overlay"></canvas></div>
-<div id="people"><span>In view now: <b id="now">-</b></span><span>Peak since page opened: <b id="peak">-</b></span>
-<label><input type="checkbox" id="boxes" checked> Show boxes</label></div>
 <div><button id="retry" hidden>Retry stream</button></div>
+</section>
+<div class="side">
+<section><h2>Status</h2><div id="banner">Checking status...</div></section>
+<section><h2>Pan / tilt</h2>
 <div class="pad">
 <span></span><button data-d="up" title="Up">&uarr;</button><span></span>
 <button data-d="left" title="Left">&larr;</button><button data-d="stop" title="Stop">&#9632;</button><button data-d="right" title="Right">&rarr;</button>
 <span></span><button data-d="down" title="Down">&darr;</button><button data-d="home" title="Home">&#8962;</button>
+</div>
+<p class="hint">Arrow keys steer, space stops.</p>
+</section>
+<section><h2>People</h2>
+<div id="people"><div class="row"><span>In view now</span><b id="now">-</b></div>
+<div class="row"><span>Peak since page opened</span><b id="peak">-</b></div>
+<label><input type="checkbox" id="boxes" checked> Show boxes</label></div>
+</section>
+</div>
 </div>
 <script>
 const MSG={ffmpeg_missing:"ffmpeg is not installed or not on PATH.",camera_unreachable:"Camera unreachable. Check TAPO_HOST and the network.",
