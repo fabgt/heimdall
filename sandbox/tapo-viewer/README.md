@@ -141,7 +141,8 @@ Detection runs in the browser, so snapshots are taken only while the page is ope
 - **Cap:** at most 1000 snapshots are kept (`MAX_FILES` in `snapshots.py`, about 1.7 h of someone in view). After each save the oldest
   `person-*.jpg` files in the folder beyond the cap are deleted; no other file is touched, and the picture just saved never is (oldest is by
   file name, i.e. local time, so after a DST fall-back or a clock reset the order can be off). Copy pictures elsewhere to keep them.
-- **Retention:** once when the server starts and on each save, `person-*.jpg` files older than 7 days (file modification time, `RETENTION_DAYS` in `snapshots.py`) are
-  deleted too, in addition to the cap. Only regular `person-*.jpg` files are touched, never the picture just saved; delete errors are logged.
+- **Retention:** once when the server starts and on each save, `person-*.jpg` files older than 7 days
+  (file modification time, `RETENTION_DAYS` in `snapshots.py`) are deleted too, in addition to the cap.
+  Only regular `person-*.jpg` files are touched, never the picture just saved; delete errors are logged.
 - **Log:** each saved picture logs one line, `snapshot saved: <file name>`, to stderr. Successful `/api/detection` requests (every 500 ms
   while a person is in view) are not written to the access log; failed ones (400, 403, 415) are.
