@@ -2,7 +2,7 @@
 id: T-0023
 title: Tapo viewer: snapshot robustness and 7-day retention (aca1225 review)
 owner: senior-developer
-status: open
+status: review
 priority: P3
 from: human
 verify: senior-tester
@@ -33,4 +33,4 @@ Sandbox only. Keep snapshots.py stdlib-only and its timing behaviour (1 s delay,
 
 ## Result
 
-<Filled in by the owner when done: what changed (files, commits), how it was verified, follow-up tasks created.>
+snapshots.py: RETENTION_DAYS=7 retention in _prune (mtime, regular person-*.jpg only, never the new file, errors logged, injectable epoch clock); per-schedule token + handle so a failed timer start clears pending and cancel() during timer creation cancels that timer (stale fires ignored); collision names -1,-2 from the base stem. Tests: RetentionTests plus new scheduler tests; RealTimerTests waits on an event. .gitignore comment, README retention bullet, T-0022 note. Full sandbox suite: 198 tests OK with -W error.
