@@ -4,6 +4,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import helpers
 import snapshots
@@ -165,18 +166,10 @@ class SchedulerTests(unittest.TestCase):
         self.sched.max_files = 1
         self.folder.mkdir(parents=True)
         (self.folder / "person-20261130-000000-000.jpg").write_bytes(b"old")
-        real_unlink = Path.unlink
-
-        def failing_unlink(path, *a, **k):
-            raise PermissionError(13, "Permission denied")
-
-        Path.unlink = failing_unlink
-        try:
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError(13, "Permission denied")):
             self.latest.put(helpers.FRAME)
             self.sched.on_detection(1)
             self.fire()
-        finally:
-            Path.unlink = real_unlink
         self.assertEqual(len(self.sched.saved), 1)
         self.assertIn("warning: old snapshot not deleted: Permission denied", self.logs)
         self.assertEqual(self.sched.on_detection(1), "cooldown")  # the save counted
@@ -325,16 +318,8 @@ class RetentionTests(unittest.TestCase):
 
     def test_retention_delete_error_is_logged_not_raised(self):
         self.make("person-20261101-000000-000.jpg", 30)
-        real_unlink = Path.unlink
-
-        def failing_unlink(path, *a, **k):
-            raise PermissionError(13, "Permission denied")
-
-        Path.unlink = failing_unlink
-        try:
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError(13, "Permission denied")):
             self.save_one()
-        finally:
-            Path.unlink = real_unlink
         self.assertIn("warning: old snapshot not deleted: Permission denied", self.logs)
         self.assertEqual(len(self.sched.saved), 1)
 
@@ -347,17 +332,83 @@ class RetentionTests(unittest.TestCase):
                          [newer.name, "person-20261201-142305-123.jpg"])
         self.assertFalse(old.exists())
 
+    def test_prune_now_applies_retention_and_cap(self):
+        self.sched.max_files = 2
+        self.make("person-20261101-000000-000.jpg", 30)
+        self.make("person-20261129-000000-000.jpg", 2)
+        newer = self.make("person-20261130-000000-000.jpg", 1)
+        newest = self.make("person-20261130-000100-000.jpg", 1)
+        self.sched.prune_now()
+        self.assertEqual(sorted(f.name for f in self.folder.iterdir()), [newer.name, newest.name])
+
+    def test_prune_now_deletes_expired_even_when_nothing_is_detected(self):
+        self.make("person-20261101-000000-000.jpg", 30)
+        self.sched.prune_now()
+        self.assertEqual(list(self.folder.iterdir()), [])
+        self.assertEqual(self.sched.saved, [])
+
+    def test_prune_now_missing_folder_is_not_created(self):
+        missing = self.folder / "nope"
+        sched = snapshots.SnapshotScheduler(self.latest, missing, log=self.logs.append, epoch=lambda: self.NOW)
+        sched.prune_now()
+        self.assertFalse(missing.exists())
+
+    def test_prune_now_never_raises_and_logs(self):
+        with mock.patch.object(Path, "glob", side_effect=PermissionError(13, "Permission denied")):
+            self.sched.prune_now()
+        self.assertIn("warning: old snapshots not checked: Permission denied", self.logs)
+        with mock.patch.object(self.sched, "_prune", side_effect=RuntimeError("boom")):
+            self.sched.prune_now()
+        self.assertTrue(any("boom" in m for m in self.logs))
+
+    def test_vanished_file_is_skipped_and_scan_continues(self):
+        gone = self.make("person-20261101-000000-000.jpg", 30)
+        old = self.make("person-20261102-000000-000.jpg", 30)
+        real_lstat = Path.lstat
+
+        def lstat(path):
+            if path.name == gone.name:
+                raise FileNotFoundError(2, "No such file")
+            return real_lstat(path)
+
+        with mock.patch.object(Path, "lstat", lstat):
+            self.sched.prune_now()
+        self.assertFalse(old.exists())
+        self.assertEqual(self.logs, [])
+
+    def test_other_oserror_on_one_file_is_skipped_too(self):
+        bad = self.make("person-20261101-000000-000.jpg", 30)
+        old = self.make("person-20261102-000000-000.jpg", 30)
+        real_lstat = Path.lstat
+
+        def lstat(path):
+            if path.name == bad.name:
+                raise PermissionError(13, "Permission denied")
+            return real_lstat(path)
+
+        with mock.patch.object(Path, "lstat", lstat):
+            self.sched.prune_now()
+        self.assertFalse(old.exists())
+        self.assertTrue(bad.exists())
+
 
 class RealTimerTests(unittest.TestCase):
     def test_thread_timer_saves_after_delay(self):
         with tempfile.TemporaryDirectory() as tmp:
-            saved = threading.Event()
             latest = snapshots.LatestFrame()
             latest.put(helpers.FRAME)
-            sched = snapshots.SnapshotScheduler(
-                latest, Path(tmp), delay=0.05, log=lambda m: saved.set() if m.startswith("snapshot saved") else None)
+            sched = snapshots.SnapshotScheduler(latest, Path(tmp), delay=0.05, log=lambda m: None)
+            threads = []
+            start = sched._thread_timer
+
+            def timer(delay, fn):
+                threads.append(start(delay, fn))
+                return threads[-1]
+
+            sched._timer = timer
             self.assertEqual(sched.on_detection(1), "scheduled")
-            self.assertTrue(saved.wait(5))  # the log line comes right after the file is written
+            threads[0].join(5)  # returns when the whole timer function, including pruning, is done
+            self.assertFalse(threads[0].is_alive())
             self.assertEqual(len(list(Path(tmp).glob("person-*.jpg"))), 1)
 
 

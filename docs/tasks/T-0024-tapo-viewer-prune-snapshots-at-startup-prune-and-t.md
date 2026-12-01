@@ -2,7 +2,7 @@
 id: T-0024
 title: Tapo viewer: prune snapshots at startup; prune and test robustness (6069970 review)
 owner: senior-developer
-status: open
+status: review
 priority: P3
 from: human
 verify: senior-tester
@@ -31,4 +31,4 @@ Keep timing behaviour (1 s delay, 5 s cooldown, 2 s frame age, 1000 cap, 7 days)
 
 ## Result
 
-<Filled in by the owner when done: what changed (files, commits), how it was verified, follow-up tasks created.>
+Added SnapshotScheduler.prune_now() (never raises, no folder creation); _prune(keep=None) works without a keep file (cap = max_files then) and skips a file whose lstat fails. server.main() calls app.snapshots.prune_now() once before serve_forever. RealTimerTests joins the timer thread. unlink tests use mock.patch.object. README updated. New tests in test_snapshots (RetentionTests) and test_server (MainStartupPruneTests). 205 tests pass with python -W error; test_snapshots run 6x green.

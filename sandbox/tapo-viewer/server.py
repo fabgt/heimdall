@@ -363,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: cannot listen on {BIND_HOST}:{config.port}: {exc.strerror or exc}", file=sys.stderr)
         return 1
 
+    app.snapshots.prune_now()  # old pictures go even if nobody is detected; logs its errors, never raises
+
     def stop(*_):
         threading.Thread(target=server.shutdown, daemon=True).start()
 

@@ -4,7 +4,7 @@ Timeline for one snapshot:
     detection at t  ->  frame saved at t + DELAY  ->  detections ignored until (save time) + COOLDOWN
 Detections that arrive while a snapshot is pending or during the cooldown are ignored (not queued).
 If no fresh frame is available when the timer fires, nothing is saved and no cooldown starts.
-After each save, person-*.jpg files older than RETENTION_DAYS (by modification time) and the oldest ones beyond
+At server start and after each save, person-*.jpg files older than RETENTION_DAYS (by modification time) and the oldest ones beyond
 MAX_FILES are deleted; the picture just saved and every other kind of file are never touched.
 
 Pure logic with injectable clock, timer and wall clock, so tests need no real time or disk layout.
@@ -23,7 +23,7 @@ DELAY = 1.0  # seconds between the detection and the picture
 COOLDOWN = 5.0  # seconds after a picture during which detections are ignored
 MAX_FRAME_AGE = 2.0  # a frame older than this is not saved (stream stalled or closed)
 MAX_FILES = 1000  # snapshots kept; at ~6 s apart this is about 1.7 h of continuous presence
-RETENTION_DAYS = 7  # snapshots older than this (file modification time) are deleted on each save
+RETENTION_DAYS = 7  # snapshots older than this (file modification time) are deleted on each save and at server start
 DEFAULT_DIR = Path(__file__).resolve().parent / "snapshots"  # gitignored
 
 
@@ -135,8 +135,8 @@ class SnapshotScheduler:
                     self._pending = None
                     self._handle = None
 
-    def _prune(self, keep: Path) -> None:
-        """Delete person-*.jpg older than RETENTION_DAYS, then the oldest beyond max_files; never `keep`.
+    def _prune(self, keep: Path | None = None) -> None:
+        """Delete person-*.jpg older than RETENTION_DAYS, then the oldest beyond max_files; never `keep` (if given).
 
         Only regular files named person-*.jpg are touched. Age is the file modification time. Names sort
         chronologically (snapshot_name) only while the local clock moves forward; after a DST fall-back or a clock
@@ -147,7 +147,10 @@ class SnapshotScheduler:
             for f in self.folder.glob("person-*.jpg"):
                 if f == keep:
                     continue
-                st = f.lstat()
+                try:
+                    st = f.lstat()
+                except OSError:  # vanished since the glob, or unreadable: skip this one file
+                    continue
                 if stat.S_ISREG(st.st_mode):
                     found.append((f, st.st_mtime))
         except OSError as exc:
@@ -156,11 +159,18 @@ class SnapshotScheduler:
         limit = self._epoch() - RETENTION_DAYS * 86400
         expired = [f for f, mtime in found if mtime < limit]
         others = sorted(f for f, mtime in found if mtime >= limit)
-        for old in expired + others[:max(0, len(others) - max(self.max_files - 1, 0))]:
+        for old in expired + others[:max(0, len(others) - max(self.max_files - (1 if keep else 0), 0))]:
             try:
                 old.unlink()
             except OSError as exc:
                 self._log(f"warning: old snapshot not deleted: {exc.strerror or exc}")
+
+    def prune_now(self) -> None:
+        """Apply retention and the cap once (server start). Never raises; a missing folder is not created."""
+        try:
+            self._prune()
+        except Exception as exc:  # startup must not fail because of old pictures
+            self._log(f"warning: old snapshots not checked: {exc}")
 
     @staticmethod
     def _cancel_handle(handle) -> None:
