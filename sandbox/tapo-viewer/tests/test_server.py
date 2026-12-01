@@ -754,12 +754,14 @@ class DetectionPageTests(ServerCase):
 class MainStartupPruneTests(unittest.TestCase):
     """main() prunes the snapshot folder once before serving; nothing real is started."""
 
-    def run_main(self):
+    def run_main(self, prune_error=None):
         events = []
 
         class FakeSnapshots:
             def prune_now(self):
                 events.append("prune")
+                if prune_error:
+                    raise prune_error
 
             def cancel(self):
                 events.append("cancel")
@@ -772,14 +774,28 @@ class MainStartupPruneTests(unittest.TestCase):
                 events.append("close")
 
         app = mock.Mock(snapshots=FakeSnapshots())
-        with mock.patch.object(server.cfg, "load_config", return_value=CONFIG),                 mock.patch.object(server.video, "ffmpeg_available", return_value=True),                 mock.patch.object(server.video, "kill_all"),                 mock.patch.object(server, "App", return_value=app),                 mock.patch.object(server, "make_server", return_value=FakeServer()),                 mock.patch.object(server.signal, "signal"):
+        with (
+            mock.patch.object(server.cfg, "load_config", return_value=CONFIG),
+            mock.patch.object(server.video, "ffmpeg_available", return_value=True),
+            mock.patch.object(server.video, "kill_all"),
+            mock.patch.object(server, "App", return_value=app),
+            mock.patch.object(server, "make_server", return_value=FakeServer()),
+            mock.patch.object(server.signal, "signal") as set_handler,
+        ):
             code = server.main([])
-        return code, events
+        return code, events, set_handler
 
     def test_prunes_once_before_serving(self):
-        code, events = self.run_main()
+        code, events, _ = self.run_main()
         self.assertEqual(code, 0)
         self.assertEqual(events, ["prune", "serve", "close", "cancel"])
+
+    def test_interrupt_during_prune_shuts_down_cleanly(self):
+        """Ctrl+C while a large folder is pruned: no traceback, the server is still closed and the timer cancelled."""
+        code, events, set_handler = self.run_main(prune_error=KeyboardInterrupt())
+        self.assertEqual(code, 0)
+        self.assertEqual(events, ["prune", "close", "cancel"])
+        self.assertTrue(set_handler.called)  # handlers are installed before the prune starts
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ Follow-up to T-0023 from the pre-push review of 6069970 (.reviews/20261201-07171
 ## Notes
 
 Keep timing behaviour (1 s delay, 5 s cooldown, 2 s frame age, 1000 cap, 7 days) and the /api/detection replies unchanged. stdlib only. Write files with the Write/Edit tools and scan for NUL/CR afterwards (AGENTS.md Known pitfalls).
+Follow-up from the e88b26a review (main session): startup prune moved inside main()'s try, after the signal handlers, so Ctrl+C during a long prune shuts down cleanly (test added); the six-context-manager with-statement whose backslash continuations were lost is now a parenthesised with ( ... ) block; AGENTS.md pitfall extended to trailing backslashes. viewer.py start timeout not changed: the folder holds about 1000 files, which prune well within its 20 s wait.
 
 ## Result
 
