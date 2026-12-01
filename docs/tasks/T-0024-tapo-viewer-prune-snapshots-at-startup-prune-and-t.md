@@ -2,7 +2,7 @@
 id: T-0024
 title: Tapo viewer: prune snapshots at startup; prune and test robustness (6069970 review)
 owner: senior-developer
-status: review
+status: done
 priority: P3
 from: human
 verify: senior-tester
@@ -32,3 +32,4 @@ Keep timing behaviour (1 s delay, 5 s cooldown, 2 s frame age, 1000 cap, 7 days)
 ## Result
 
 Added SnapshotScheduler.prune_now() (never raises, no folder creation); _prune(keep=None) works without a keep file (cap = max_files then) and skips a file whose lstat fails. server.main() calls app.snapshots.prune_now() once before serve_forever. RealTimerTests joins the timer thread. unlink tests use mock.patch.object. README updated. New tests in test_snapshots (RetentionTests) and test_server (MainStartupPruneTests). 205 tests pass with python -W error; test_snapshots run 6x green.
+senior-tester verification of 9cf3a94: all 6 criteria met. (1) prune_now() wraps _prune() in except Exception and logs; probe with an injected epoch that raises ValueError: logged, not raised. Missing folder not created (probe + test). Called once in main() after App/make_server succeed, before serve_forever (MainStartupPruneTests order prune,serve,close,cancel). Startup prune of 20000 files: one pass, cap leaves 1000, 3.9 s on this machine (bounded: single scan, no retries). Only residual raise path is _log itself failing (stderr print), negligible. (2) per-file lstat in own try/except OSError; tests for FileNotFoundError and PermissionError, expired files still deleted; scan-level error still logged. (3) RealTimerTests joins timer thread; test_snapshots 8 extra runs (36 tests) all green. (4) unlink tests use mock.patch.object. (5) README says start and each save. (6) python -W error discover: 205 tests OK. Diff b115ca8..9cf3a94: static/index.html untouched, timing constants unchanged, /api/detection code untouched. Review findings of 6069970 (vanished file, tempdir race, Path.unlink monkeypatch) all addressed. Not verified: real camera, real Windows cleanup race beyond repeats.
