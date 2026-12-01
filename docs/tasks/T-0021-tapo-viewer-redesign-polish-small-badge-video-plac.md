@@ -26,6 +26,7 @@ Follow-up to T-0019 (done). Found in the main session's headless Edge screenshot
 ## Notes
 
 To check widths below 500 px, render the page in an iframe of the target width; headless Edge cannot shrink its window below about 500 px.
+2026-12-01: the page now uses the Bifrost night theme (see T-0019 notes, commit 2f6e580). The hover-contrast item refers to the old slate hover #566876; the new hover (#ffd98a on #3a2a5e) measures 9.29:1, so that item looks met: verifier to confirm. The small-badge and video-placeholder items still apply; use the new colours (navy badge, gold mark, rainbow arcs).
 
 ## Result
 

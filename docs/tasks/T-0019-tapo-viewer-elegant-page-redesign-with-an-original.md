@@ -29,6 +29,7 @@ User request (2026-11-30): make the viewer page more elegant and add a logo, ins
 ## Notes
 
 No web fonts, no npm, no build step, stdlib server unchanged unless strictly needed. Write files with the Write tool (see Known pitfalls in AGENTS.md). The user checks the look in the browser; describe the layout in the result note.
+User decision (2026-12-01): theme changed from the slate/pale-grey palette to a Bifrost night theme matching a reference picture (colours and mood only): night indigo background with CSS starfield, purple haze and sunset glow; rainbow band under the header; gold/bronze borders, headings and buttons (#ffd98a text on #262252/#17163a); purple hover (#3a2a5e/#2a1f4a) and active (#6e2a63); logo recoloured (navy #151a3e badge, gold #e9bf62 ring and tower, arcs #e8604a/#f4c95a/#55aee0). Layout, IDs and scripts unchanged. This supersedes the slate palette in the criteria. Contrast re-measured (main session): body 13.84, muted 8.93, headings 9.37, buttons 10.85-12.82, hover 9.29, active 7.15, banner 15.73, error banner 10.28, focus outline 10.85-12.42; all above 4.5:1. Committed in 2f6e580. Headless Edge desktop screenshot checked; 360 px and live video not re-checked after the theme change.
 
 ## Result
 
