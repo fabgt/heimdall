@@ -629,8 +629,6 @@ class StreamTests(ServerCase):
         self.assertTrue(proc.terminated.wait(5), "ffmpeg was not terminated after client disconnect")
 
 
-if __name__ == "__main__":
-    unittest.main()
 class StubScheduler:
     def __init__(self):
         self.calls, self.cancelled = [], False
@@ -689,3 +687,19 @@ class DetectionTests(ServerCase):
         self.assertEqual(self.ptz("left"), (200, {"ok": True}))
         status, j = self.request("POST", "/api/ptz", json.dumps({"x": 1}), {"Content-Type": "application/json"})
         self.assertEqual(json.loads(j)["error"], "unknown_direction")
+
+
+class DetectionPageTests(ServerCase):
+    def test_page_reports_detections_from_inside_the_detection_script(self):
+        self.start()
+        html = self.request("GET", "/")[1].decode()
+        end = html.index("</html>")
+        self.assertEqual(html[end:].strip(), "</html>")  # nothing after the document
+        module = html[html.index('<script type="module">'):end]
+        self.assertIn('fetch("/api/detection"', module)
+        tick = module[module.index("async function tick()"):]
+        self.assertIn("if(persons.length>0)reportDetection(persons.length);", tick)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -106,6 +106,9 @@ function drawBoxes(){
     c.fillText(p.score.toFixed(2),x*sx+3,y*sy+3);
   }
 }
+function reportDetection(n){
+  fetch("/api/detection",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({persons:n})}).catch(()=>{});
+}
 function show(r){nowEl.textContent=r.now;nowEl.title="";peakEl.textContent=r.peak;}
 function noVideo(){
   if(counter)counter.reset();
@@ -141,6 +144,7 @@ async function main(){
       fails=0;
       const persons=filterPersons(preds,0.5);
       lastBoxes=persons;lastNatural=[vid.naturalWidth,vid.naturalHeight];
+      if(persons.length>0)reportDetection(persons.length);
       show(counter.push(persons.length));drawBoxes();
     }catch(e){
       if(++fails>=MAX_FAILS)unavailable("detect failed "+MAX_FAILS+" times: "+e);
@@ -154,7 +158,3 @@ async function main(){
 }
 try{main().catch(e=>unavailable(e&&e.message||e));}catch(e){unavailable(e);}
 </script></body></html>
-function reportDetection(n){
-  fetch("/api/detection",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({persons:n})}).catch(()=>{});
-}
-      if(persons.length>0)reportDetection(persons.length);
