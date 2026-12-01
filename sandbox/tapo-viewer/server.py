@@ -378,7 +378,7 @@ def main(argv: list[str] | None = None) -> int:
         app.snapshots.prune_now()
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        pass  # defensive: the handlers above turn Ctrl+C into stop(), so this is not normally reached
     finally:
         server.server_close()
         app.snapshots.cancel()
