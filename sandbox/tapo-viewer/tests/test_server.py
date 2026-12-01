@@ -754,14 +754,12 @@ class DetectionPageTests(ServerCase):
 class MainStartupPruneTests(unittest.TestCase):
     """main() prunes the snapshot folder once before serving; nothing real is started."""
 
-    def run_main(self, prune_error=None):
+    def run_main(self):
         events = []
 
         class FakeSnapshots:
             def prune_now(self):
                 events.append("prune")
-                if prune_error:
-                    raise prune_error
 
             def cancel(self):
                 events.append("cancel")
@@ -790,12 +788,44 @@ class MainStartupPruneTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(events, ["prune", "serve", "close", "cancel"])
 
-    def test_interrupt_during_prune_shuts_down_cleanly(self):
-        """Ctrl+C while a large folder is pruned: no traceback, the server is still closed and the timer cancelled."""
-        code, events, set_handler = self.run_main(prune_error=KeyboardInterrupt())
-        self.assertEqual(code, 0)
-        self.assertEqual(events, ["prune", "close", "cancel"])
-        self.assertTrue(set_handler.called)  # handlers are installed before the prune starts
+    def test_ctrl_c_during_prune_stops_the_real_server_cleanly(self):
+        """A real Ctrl+C during the startup prune calls the installed SIGINT handler (it raises nothing). The real
+        server's serve_forever() must then return at once, and main() close the server and cancel the timer."""
+        events, handlers = [], {}
+
+        class Snapshots:
+            def prune_now(self):
+                events.append("prune")
+                handlers[server.signal.SIGINT]()  # what Ctrl+C does now that main() installed its handler
+
+            def cancel(self):
+                events.append("cancel")
+
+        app = mock.Mock(snapshots=Snapshots())
+        real = server.make_server(app, 0)  # real ThreadingHTTPServer on a free loopback port
+        result = {}
+
+        def record_handler(sig, fn):
+            handlers[sig] = fn
+
+        def run():
+            with (
+                mock.patch.object(server.cfg, "load_config", return_value=CONFIG),
+                mock.patch.object(server.video, "ffmpeg_available", return_value=True),
+                mock.patch.object(server.video, "kill_all"),
+                mock.patch.object(server, "App", return_value=app),
+                mock.patch.object(server, "make_server", return_value=real),
+                mock.patch.object(server.signal, "signal", side_effect=record_handler),
+            ):
+                result["code"] = server.main([])
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(5)
+        self.assertFalse(t.is_alive(), "main() kept serving after Ctrl+C during the prune")
+        self.assertEqual(result.get("code"), 0)
+        self.assertEqual(events, ["prune", "cancel"])
+        self.assertEqual(real.socket.fileno(), -1)  # server_close() ran
 
 
 if __name__ == "__main__":
