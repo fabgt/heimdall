@@ -1,0 +1,34 @@
+---
+id: T-0024
+title: Tapo viewer: prune snapshots at startup; prune and test robustness (6069970 review)
+owner: senior-developer
+status: open
+priority: P3
+from: human
+verify: senior-tester
+milestone: 
+requirements: 
+brief: 
+depends: 
+---
+
+## Context
+
+Follow-up to T-0023 from the pre-push review of 6069970 (.reviews/20261201-071713-pre-push-6069970.html). User decisions (2026-12-01): retention also runs when the server starts (pictures of people must not stay past 7 days just because nobody was detected); a picture written while cancel() runs at shutdown is accepted (no change).
+
+## Acceptance criteria
+
+- [ ] Startup: when the server starts, the snapshot folder is pruned once (7-day retention and 1000 cap) without blocking startup on errors; a missing folder is fine (not created just for pruning); errors are logged, never raised; tests (scheduler-level and that server.main / App triggers it once)
+- [ ] Prune robustness: a file that vanishes between glob and lstat (FileNotFoundError or other OSError for that one file) is skipped and the scan continues, so expired and over-cap files are still deleted; an error from the scan itself is still logged; test
+- [ ] RealTimerTests: the test joins the timer thread (or waits until pending is cleared) before the temporary folder is removed, so _prune never races the cleanup; repeated runs stay green
+- [ ] The Path.unlink failure test uses unittest.mock.patch.object instead of assigning to Path.unlink
+- [ ] README Person snapshots: retention also runs at server start
+- [ ] python -W error -m unittest discover -s sandbox/tapo-viewer/tests passes
+
+## Notes
+
+Keep timing behaviour (1 s delay, 5 s cooldown, 2 s frame age, 1000 cap, 7 days) and the /api/detection replies unchanged. stdlib only. Write files with the Write/Edit tools and scan for NUL/CR afterwards (AGENTS.md Known pitfalls).
+
+## Result
+
+<Filled in by the owner when done: what changed (files, commits), how it was verified, follow-up tasks created.>
