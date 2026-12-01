@@ -631,3 +631,61 @@ class StreamTests(ServerCase):
 
 if __name__ == "__main__":
     unittest.main()
+class StubScheduler:
+    def __init__(self):
+        self.calls, self.cancelled = [], False
+
+    def on_detection(self, persons):
+        self.calls.append(persons)
+        return "scheduled"
+
+    def cancel(self):
+        self.cancelled = True
+
+
+class DetectionTests(ServerCase):
+    def detect(self, body, headers=None):
+        h = {"Content-Type": "application/json", **(headers or {})}
+        status, data = self.request("POST", "/api/detection", body, h)
+        return status, json.loads(data)
+
+    def test_detection_forwarded_to_scheduler(self):
+        sched = StubScheduler()
+        self.start(snapshot_scheduler=sched)
+        self.assertEqual(self.detect(json.dumps({"persons": 2})), (200, {"snapshot": "scheduled"}))
+        self.assertEqual(sched.calls, [2])
+
+    def test_bad_persons_400(self):
+        sched = StubScheduler()
+        self.start(snapshot_scheduler=sched)
+        for bad in ({}, {"persons": "1"}, {"persons": -1}, {"persons": 1.5}, {"persons": True}, {"persons": 10**6}):
+            self.assertEqual(self.detect(json.dumps(bad)), (400, {"error": "bad_persons"}), bad)
+        self.assertEqual(self.detect("[1]")[0], 400)
+        self.assertEqual(sched.calls, [])
+
+    def test_foreign_origin_and_wrong_content_type_refused(self):
+        sched = StubScheduler()
+        self.start(snapshot_scheduler=sched)
+        body = json.dumps({"persons": 1})
+        self.assertEqual(self.detect(body, {"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.request("POST", "/api/detection", body, {"Content-Type": "text/plain"})[0], 415)
+        self.assertEqual(sched.calls, [])
+
+    def test_streamed_frames_feed_latest_frame(self):
+        procs = []
+
+        def factory():
+            proc = helpers.FakeProc([helpers.FRAME])
+            procs.append(proc)
+            return video.stream_frames(["ffmpeg"], popen=lambda *a, **k: proc)
+
+        self.start(stream_factory=factory)
+        status, data = self.request("GET", "/stream.mjpg")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.app.latest_frame.get(), helpers.FRAME)
+
+    def test_ptz_still_works_after_refactor(self):
+        self.start(snapshot_scheduler=StubScheduler())
+        self.assertEqual(self.ptz("left"), (200, {"ok": True}))
+        status, j = self.request("POST", "/api/ptz", json.dumps({"x": 1}), {"Content-Type": "application/json"})
+        self.assertEqual(json.loads(j)["error"], "unknown_direction")

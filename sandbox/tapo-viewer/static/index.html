@@ -81,7 +81,8 @@ status();setInterval(status,10000);
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js" integrity="sha384-vE8hbVJ4lezako5rlvE7bY0BVzWlFhZncPlckrqNwcUQpVtgbENTgZ8TBbnPjZre" crossorigin="anonymous" onerror="window.__cdnFailed='tfjs'"></script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js" integrity="sha384-7qLdgfEQyO9ZQi9ArRHigK+IBto4XPk468jAqc+fnsXaZIcMAhQeLwzggRK7aESl" crossorigin="anonymous" onerror="window.__cdnFailed='coco-ssd'"></script>
 <script type="module">
-// Person detection: runs only in this browser; nothing is sent anywhere. Own try/catch, independent of PTZ/status code above.
+// Person detection: runs only in this browser; frames never leave it. When a person is seen, only the count is sent to this
+// local server (POST /api/detection), which saves its own camera frame 1 s later (5 s cooldown). Own try/catch, independent of PTZ/status code above.
 const nowEl=document.getElementById("now"),peakEl=document.getElementById("peak"),peopleEl=document.getElementById("people"),
   boxesEl=document.getElementById("boxes"),overlay=document.getElementById("overlay"),vid=document.getElementById("video");
 const INTERVAL_MS=500,LOAD_TIMEOUT_MS=30000,MAX_FAILS=3;
@@ -153,3 +154,7 @@ async function main(){
 }
 try{main().catch(e=>unavailable(e&&e.message||e));}catch(e){unavailable(e);}
 </script></body></html>
+function reportDetection(n){
+  fetch("/api/detection",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({persons:n})}).catch(()=>{});
+}
+      if(persons.length>0)reportDetection(persons.length);

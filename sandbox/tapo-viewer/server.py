@@ -15,6 +15,7 @@ from pathlib import Path
 
 import config as cfg
 import onvif
+import snapshots
 import video
 
 BIND_HOST = "127.0.0.1"
@@ -42,8 +43,10 @@ class App:
 
     def __init__(self, config: cfg.Config, onvif_client=None, stream_factory=None,
                  ffmpeg_check=video.ffmpeg_available, reachable=tcp_reachable, clock=time.monotonic,
-                 max_streams=MAX_STREAMS):
+                 max_streams=MAX_STREAMS, snapshot_scheduler=None):
         self.config = config
+        self.latest_frame = snapshots.LatestFrame()  # fed by every open stream; read by the snapshot timer
+        self.snapshots = snapshot_scheduler or snapshots.SnapshotScheduler(self.latest_frame)
         self.onvif = onvif_client or (onvif.OnvifClient(config.host, config.user, config.password)
                                       if config.configured else None)
         self.stream_factory = stream_factory or (
@@ -227,7 +230,8 @@ def make_handler(app: App):
                 self._drain_body()
                 self.close_connection = True
                 return self._json(403, {"error": "forbidden_host"})
-            if self.path.split("?", 1)[0] != "/api/ptz":
+            path = self.path.split("?", 1)[0]
+            if path not in ("/api/ptz", "/api/detection"):
                 self._drain_body()  # closes the connection if the body was not fully read
                 return self._json(404, {"error": "not_found"})
             if not self._origin_ok():
@@ -249,11 +253,16 @@ def make_handler(app: App):
                 body_read = len(raw) == length
                 if not body_read:
                     raise ValueError
-                direction = json.loads(raw).get("direction")
-            except (ValueError, AttributeError, OSError):
+                data = json.loads(raw)
+                if not isinstance(data, dict):
+                    raise ValueError
+            except (ValueError, OSError):
                 if not body_read:
                     self.close_connection = True  # unread or partial body: never parse leftovers as a request
                 return self._json(400, {"error": "bad_request"})
+            if path == "/api/detection":
+                return self._detection(data)
+            direction = data.get("direction")
             if direction not in DIRECTIONS:
                 return self._json(400, {"error": "unknown_direction"})
             if app.onvif is None:
@@ -269,6 +278,12 @@ def make_handler(app: App):
             except onvif.OnvifError:
                 return self._json(502, {"error": "ptz_error"})
             self._json(200, {"ok": True})
+
+        def _detection(self, data: dict):
+            persons = data.get("persons")
+            if type(persons) is not int or not 0 <= persons <= 1000:
+                return self._json(400, {"error": "bad_persons"})
+            self._json(200, {"snapshot": app.snapshots.on_detection(persons)})
 
         def _stream(self):
             if not app.ffmpeg_check():
@@ -302,6 +317,7 @@ def make_handler(app: App):
                 self.end_headers()
                 frame = first
                 while True:
+                    app.latest_frame.put(frame)
                     self.wfile.write(f"--{BOUNDARY}\r\nContent-Type: image/jpeg\r\n"
                                      f"Content-Length: {len(frame)}\r\n\r\n".encode())
                     self.wfile.write(frame + b"\r\n")
@@ -335,7 +351,8 @@ def main(argv: list[str] | None = None) -> int:
     if not video.ffmpeg_available():
         print("warning: ffmpeg not found on PATH; video is disabled.", file=sys.stderr)
     try:
-        server = make_server(App(config), config.port)
+        app = App(config)
+        server = make_server(app, config.port)
     except OSError as exc:
         print(f"error: cannot listen on {BIND_HOST}:{config.port}: {exc.strerror or exc}", file=sys.stderr)
         return 1
@@ -355,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
         pass
     finally:
         server.server_close()
+        app.snapshots.cancel()
         video.kill_all()
     return 0
 

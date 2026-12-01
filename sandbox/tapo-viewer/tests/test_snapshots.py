@@ -1,0 +1,146 @@
+import contextlib
+import datetime
+import io
+import tempfile
+import unittest
+from pathlib import Path
+
+import helpers
+import snapshots
+
+
+class Clock:
+    def __init__(self, t=100.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class ManualTimer:
+    """Records scheduled callbacks; the test fires them explicitly."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, delay, fn):
+        handle = Handle(delay, fn)
+        self.calls.append(handle)
+        return handle
+
+
+class Handle:
+    def __init__(self, delay, fn):
+        self.delay, self.fn, self.cancelled = delay, fn, False
+
+    def cancel(self):
+        self.cancelled = True
+
+
+class SchedulerTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name) / "snaps"
+        self.clock, self.timer = Clock(), ManualTimer()
+        self.latest = snapshots.LatestFrame(clock=self.clock)
+        self.wall = datetime.datetime(2026, 12, 1, 14, 23, 5, 123456)
+        self.sched = snapshots.SnapshotScheduler(self.latest, self.folder, clock=self.clock,
+                                                 timer=self.timer, wall=lambda: self.wall)
+
+    def fire(self):
+        self.timer.calls[-1].fn()
+
+    def test_defaults_are_one_second_delay_and_five_second_cooldown(self):
+        self.assertEqual((snapshots.DELAY, snapshots.COOLDOWN), (1.0, 5.0))
+
+    def test_detection_schedules_picture_one_second_later(self):
+        self.assertEqual(self.sched.on_detection(1), "scheduled")
+        self.assertEqual(self.timer.calls[0].delay, 1.0)
+        self.assertFalse(self.folder.exists())  # nothing saved before the timer fires
+        self.clock.t += 1.0
+        self.latest.put(helpers.FRAME)
+        self.fire()
+        files = list(self.folder.iterdir())
+        self.assertEqual([f.name for f in files], ["person-20261201-142305-123.jpg"])
+        self.assertEqual(files[0].read_bytes(), helpers.FRAME)
+
+    def test_frame_taken_at_fire_time_not_at_detection(self):
+        self.latest.put(b"\xff\xd8old\xff\xd9")
+        self.sched.on_detection(2)
+        self.latest.put(b"\xff\xd8new\xff\xd9")
+        self.fire()
+        self.assertEqual(self.sched.saved[0].read_bytes(), b"\xff\xd8new\xff\xd9")
+
+    def test_zero_persons_ignored(self):
+        self.assertEqual(self.sched.on_detection(0), "ignored")
+        self.assertEqual(self.timer.calls, [])
+
+    def test_detections_while_pending_are_not_queued(self):
+        self.sched.on_detection(1)
+        self.assertEqual(self.sched.on_detection(1), "pending")
+        self.assertEqual(len(self.timer.calls), 1)
+
+    def test_five_second_cooldown_after_picture(self):
+        self.sched.on_detection(1)
+        self.clock.t += 1.0
+        self.latest.put(helpers.FRAME)
+        self.fire()
+        self.clock.t += 4.9
+        self.assertEqual(self.sched.on_detection(1), "cooldown")
+        self.clock.t += 0.1
+        self.assertEqual(self.sched.on_detection(1), "scheduled")
+        self.assertEqual(len(self.timer.calls), 2)
+
+    def test_no_fresh_frame_saves_nothing_and_no_cooldown(self):
+        self.latest.put(helpers.FRAME)
+        self.clock.t += snapshots.MAX_FRAME_AGE + 0.1  # stream stalled
+        self.sched.on_detection(1)
+        self.fire()
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(self.sched.on_detection(1), "scheduled")
+
+    def test_same_millisecond_does_not_overwrite(self):
+        for _ in range(2):
+            self.sched._quiet_until = 0
+            self.latest.put(helpers.FRAME)
+            self.sched.on_detection(1)
+            self.fire()
+        self.assertEqual(len(set(self.sched.saved)), 2)
+        self.assertEqual(len(list(self.folder.iterdir())), 2)
+
+    def test_cancel_stops_pending_picture(self):
+        self.sched.on_detection(1)
+        self.sched.cancel()
+        self.assertTrue(self.timer.calls[0].cancelled)
+        self.assertEqual(self.sched.on_detection(1), "scheduled")
+
+    def test_disk_error_is_logged_and_clears_pending(self):
+        self.folder.parent.joinpath("snaps").write_bytes(b"")  # a file where the folder should be
+        self.latest.put(helpers.FRAME)
+        self.sched.on_detection(1)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.fire()
+        self.assertIn("snapshot not saved", err.getvalue())
+        self.assertEqual(self.sched.saved, [])
+        self.assertEqual(self.sched.on_detection(1), "scheduled")
+
+    def test_default_folder_is_gitignored_path(self):
+        self.assertEqual(snapshots.DEFAULT_DIR, Path(snapshots.__file__).resolve().parent / "snapshots")
+
+
+class RealTimerTests(unittest.TestCase):
+    def test_thread_timer_saves_after_delay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            latest = snapshots.LatestFrame()
+            latest.put(helpers.FRAME)
+            sched = snapshots.SnapshotScheduler(latest, Path(tmp), delay=0.05)
+            sched.on_detection(1)
+            handle = sched._pending
+            handle.join(2)
+            self.assertEqual(len(sched.saved), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
