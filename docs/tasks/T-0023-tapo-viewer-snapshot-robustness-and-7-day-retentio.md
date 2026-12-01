@@ -2,7 +2,7 @@
 id: T-0023
 title: Tapo viewer: snapshot robustness and 7-day retention (aca1225 review)
 owner: senior-developer
-status: review
+status: done
 priority: P3
 from: human
 verify: senior-tester
@@ -34,3 +34,4 @@ Sandbox only. Keep snapshots.py stdlib-only and its timing behaviour (1 s delay,
 ## Result
 
 snapshots.py: RETENTION_DAYS=7 retention in _prune (mtime, regular person-*.jpg only, never the new file, errors logged, injectable epoch clock); per-schedule token + handle so a failed timer start clears pending and cancel() during timer creation cancels that timer (stale fires ignored); collision names -1,-2 from the base stem. Tests: RetentionTests plus new scheduler tests; RealTimerTests waits on an event. .gitignore comment, README retention bullet, T-0022 note. Full sandbox suite: 198 tests OK with -W error.
+Verified by senior-tester at e9f894b. python -W error -m unittest discover -s sandbox/tapo-viewer/tests: 198 tests OK. test_snapshots alone (30 tests) run 5 more times with -W error: all OK (~0.12 s each). Criteria checked against code and tests: retention (mtime < epoch-7d, regular person-*.jpg via lstat+S_ISREG, keep excluded, unlink errors logged, RETENTION_DAYS=7, injectable epoch; 1000 cap kept) - RetentionTests; failed timer start clears pending (try/except resets token) - test_failed_timer_start_clears_pending; cancel during timer creation cancels that handle, stale fire ignored by token compare - two tests; RealTimerTests waits on a threading.Event from the log line, no _pending read; collisions use base stem (-1,-2,-3) - test; .gitignore comment present; README retention bullet present; T-0022 note added. Constants unchanged (1.0/5.0/2.0/1000); server.py and static/ unchanged since d02262c (git diff --stat). All findings of review aca1225 addressed (minor x3, nits x3, both questions). Not verified: real-camera run. Remark: review nit that -1 sorts before the unsuffixed name is not addressed (only matters for cap ordering within one ms, tests only).
