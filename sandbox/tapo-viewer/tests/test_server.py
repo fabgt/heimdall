@@ -3,6 +3,7 @@ import json
 import threading
 import unittest
 import urllib.parse
+from unittest import mock
 
 import helpers
 import config
@@ -748,6 +749,88 @@ class DetectionPageTests(ServerCase):
         self.assertIn("model.detect(frame,", module)
         self.assertIn("frameCtx.drawImage(vid,0,0,nw,nh)", module)
         self.assertIn("lastNatural=[nw,nh]", module)
+
+
+class MainStartupPruneTests(unittest.TestCase):
+    """main() prunes the snapshot folder once before serving; no camera, ffmpeg or real signal handler is involved."""
+
+    def run_main(self):
+        events = []
+
+        class FakeSnapshots:
+            def prune_now(self):
+                events.append("prune")
+
+            def cancel(self):
+                events.append("cancel")
+
+        class FakeServer:
+            def serve_forever(self):
+                events.append("serve")
+
+            def server_close(self):
+                events.append("close")
+
+        app = mock.Mock(snapshots=FakeSnapshots())
+        with (
+            mock.patch.object(server.cfg, "load_config", return_value=CONFIG),
+            mock.patch.object(server.video, "ffmpeg_available", return_value=True),
+            mock.patch.object(server.video, "kill_all"),
+            mock.patch.object(server, "App", return_value=app),
+            mock.patch.object(server, "make_server", return_value=FakeServer()),
+            mock.patch.object(server.signal, "signal") as set_handler,
+        ):
+            code = server.main([])
+        return code, events, set_handler
+
+    def test_prunes_once_before_serving(self):
+        code, events, _ = self.run_main()
+        self.assertEqual(code, 0)
+        self.assertEqual(events, ["prune", "serve", "close", "cancel"])
+
+    def test_ctrl_c_during_prune_stops_the_real_server_cleanly(self):
+        """A real Ctrl+C during the startup prune calls the installed SIGINT handler (it raises nothing). The real
+        server's serve_forever() must then return at once, and main() close the server and cancel the timer."""
+        events, handlers = [], {}
+
+        class Snapshots:
+            def prune_now(self):
+                events.append("prune")
+                # what Ctrl+C does now that main() installed its handler; same signature as the signal module uses
+                handlers[server.signal.SIGINT](server.signal.SIGINT, None)
+
+            def cancel(self):
+                events.append("cancel")
+
+        app = mock.Mock(snapshots=Snapshots())
+        real = server.make_server(app, 0)  # real ThreadingHTTPServer on a free loopback port
+        self.addCleanup(real.server_close)
+        result = {}
+
+        def record_handler(sig, fn):
+            handlers[sig] = fn
+
+        # Patches are applied in this thread and undone only after the worker has stopped, so a regression where
+        # main() keeps serving cannot leak patched modules or a bound socket into later tests.
+        with (
+            mock.patch.object(server.cfg, "load_config", return_value=CONFIG),
+            mock.patch.object(server.video, "ffmpeg_available", return_value=True),
+            mock.patch.object(server.video, "kill_all"),
+            mock.patch.object(server, "App", return_value=app),
+            mock.patch.object(server, "make_server", return_value=real),
+            mock.patch.object(server.signal, "signal", side_effect=record_handler),
+        ):
+            t = threading.Thread(target=lambda: result.update(code=server.main([])), daemon=True)
+            t.start()
+            t.join(5)
+            hung = t.is_alive()
+            if hung:  # tear down before the patches are undone
+                threading.Thread(target=real.shutdown, daemon=True).start()
+                t.join(5)
+        self.assertFalse(hung, "main() kept serving after Ctrl+C during the prune")
+        self.assertEqual(result.get("code"), 0)
+        self.assertEqual(events, ["prune", "cancel"])
+        self.assertEqual(real.socket.fileno(), -1)  # server_close() ran
 
 
 if __name__ == "__main__":

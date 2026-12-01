@@ -28,6 +28,7 @@ User request: every time a person is detected, take a picture 1 s after the dete
 ## Notes
 
 Timing logic in snapshots.py (injectable clock/timer). Not yet checked against the real camera; nothing deletes old snapshots.
+Update (T-0023, 2026-12-01): the earlier remark that nothing deletes old snapshots is outdated. Snapshots older than 7 days (by modification time) are now deleted on each save, in addition to the 1000-file cap.
 
 ## Result
 

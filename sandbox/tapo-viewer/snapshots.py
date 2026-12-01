@@ -4,13 +4,15 @@ Timeline for one snapshot:
     detection at t  ->  frame saved at t + DELAY  ->  detections ignored until (save time) + COOLDOWN
 Detections that arrive while a snapshot is pending or during the cooldown are ignored (not queued).
 If no fresh frame is available when the timer fires, nothing is saved and no cooldown starts.
-After each save, the oldest person-*.jpg files beyond MAX_FILES are deleted (no other file is touched).
+At server start and after each save, person-*.jpg files older than RETENTION_DAYS (by modification time) and the oldest ones beyond
+MAX_FILES are deleted; the picture just saved and every other kind of file are never touched.
 
 Pure logic with injectable clock, timer and wall clock, so tests need no real time or disk layout.
 """
 from __future__ import annotations
 
 import datetime
+import stat
 import sys
 import threading
 import time
@@ -21,6 +23,7 @@ DELAY = 1.0  # seconds between the detection and the picture
 COOLDOWN = 5.0  # seconds after a picture during which detections are ignored
 MAX_FRAME_AGE = 2.0  # a frame older than this is not saved (stream stalled or closed)
 MAX_FILES = 1000  # snapshots kept; at ~6 s apart this is about 1.7 h of continuous presence
+RETENTION_DAYS = 7  # snapshots older than this (file modification time) are deleted on each save and at server start
 DEFAULT_DIR = Path(__file__).resolve().parent / "snapshots"  # gitignored
 
 
@@ -56,16 +59,18 @@ class SnapshotScheduler:
                  cooldown: float = COOLDOWN, clock: Callable[[], float] = time.monotonic,
                  timer: Callable[[float, Callable[[], None]], object] | None = None,
                  wall: Callable[[], datetime.datetime] = datetime.datetime.now, max_files: int = MAX_FILES,
-                 log: Callable[[str], None] | None = None):
+                 log: Callable[[str], None] | None = None, epoch: Callable[[], float] = time.time):
         self.latest = latest
         self.folder = Path(folder)
         self.delay, self.cooldown = delay, cooldown
         self.max_files = max_files
         self._log = log or (lambda msg: print(msg, file=sys.stderr))
         self._clock, self._wall = clock, wall
+        self._epoch = epoch  # seconds since 1970, compared with file modification times (retention)
         self._timer = timer or self._thread_timer
         self._lock = threading.Lock()
-        self._pending = None  # timer handle while a picture is scheduled
+        self._pending: object | None = None  # unique token of the scheduled picture; None when nothing is scheduled
+        self._handle: object | None = None  # timer handle of the scheduled picture, once the timer exists
         self._quiet_until = 0.0  # monotonic time before which detections are ignored
         self.saved: list[Path] = []
 
@@ -85,23 +90,36 @@ class SnapshotScheduler:
                 return "pending"
             if self._clock() < self._quiet_until:
                 return "cooldown"
-            self._pending = True  # placeholder until the timer handle exists (timer may fire at once in tests)
-        handle = self._timer(self.delay, self._fire)
+            token = self._pending = object()  # set before the timer exists: it may fire at once (tests)
+            self._handle = None
+        try:
+            handle = self._timer(self.delay, lambda: self._fire(token))
+        except BaseException:
+            with self._lock:  # a failed timer start must not block later detections
+                if self._pending is token:
+                    self._pending = None
+            raise
         with self._lock:
-            if self._pending is True:
-                self._pending = handle
+            if self._pending is token:
+                self._handle = handle
+                return "scheduled"
+        self._cancel_handle(handle)  # cancel() ran while the timer was being created
         return "scheduled"
 
-    def _fire(self) -> None:
+    def _fire(self, token: object) -> None:
+        with self._lock:
+            if self._pending is not token:  # cancelled, or a stale timer
+                return
         try:
             frame = self.latest.get()
             if frame is None:
                 return
             self.folder.mkdir(parents=True, exist_ok=True)
             path = self.folder / snapshot_name(self._wall())
+            base = path.stem
             n = 1
             while path.exists():  # two pictures in the same millisecond (only possible in tests)
-                path = path.with_name(f"{path.stem}-{n}.jpg")
+                path = path.with_name(f"{base}-{n}.jpg")
                 n += 1
             path.write_bytes(frame)
             with self._lock:
@@ -113,28 +131,54 @@ class SnapshotScheduler:
             self._log(f"warning: snapshot not saved: {exc.strerror or exc}")
         finally:
             with self._lock:
-                self._pending = None
+                if self._pending is token:
+                    self._pending = None
+                    self._handle = None
 
-    def _prune(self, keep: Path) -> None:
-        """Delete the oldest person-*.jpg beyond max_files, never `keep` (the picture just saved).
+    def _prune(self, keep: Path | None = None) -> None:
+        """Delete person-*.jpg older than RETENTION_DAYS, then the oldest beyond max_files; never `keep` (if given).
 
-        Names sort chronologically (snapshot_name) only while the local clock moves forward; after a DST fall-back
-        or a clock reset the newest name can sort first, which is why the picture just saved is excluded explicitly.
+        Only regular files named person-*.jpg are touched. Age is the file modification time. Names sort
+        chronologically (snapshot_name) only while the local clock moves forward; after a DST fall-back or a clock
+        reset the newest name can sort first, which is why the picture just saved is excluded explicitly.
         """
         try:
-            others = sorted(f for f in self.folder.glob("person-*.jpg") if f.is_file() and f != keep)
+            found = []
+            for f in self.folder.glob("person-*.jpg"):
+                if f == keep:
+                    continue
+                try:
+                    st = f.lstat()
+                except OSError:  # vanished since the glob, or unreadable: skip this one file
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    found.append((f, st.st_mtime))
         except OSError as exc:
             self._log(f"warning: old snapshots not checked: {exc.strerror or exc}")
             return
-        for old in others[:max(0, len(others) - max(self.max_files - 1, 0))]:
+        limit = self._epoch() - RETENTION_DAYS * 86400
+        expired = [f for f, mtime in found if mtime < limit]
+        others = sorted(f for f, mtime in found if mtime >= limit)
+        for old in expired + others[:max(0, len(others) - max(self.max_files - (1 if keep else 0), 0))]:
             try:
                 old.unlink()
             except OSError as exc:
                 self._log(f"warning: old snapshot not deleted: {exc.strerror or exc}")
 
-    def cancel(self) -> None:
-        """Cancel a pending picture (server shutdown)."""
-        with self._lock:
-            handle, self._pending = self._pending, None
+    def prune_now(self) -> None:
+        """Apply retention and the cap once (server start). Never raises; a missing folder is not created."""
+        try:
+            self._prune()
+        except Exception as exc:  # startup must not fail because of old pictures
+            self._log(f"warning: old snapshots not checked: {exc}")
+
+    @staticmethod
+    def _cancel_handle(handle) -> None:
         if handle is not None and hasattr(handle, "cancel"):
             handle.cancel()
+
+    def cancel(self) -> None:
+        """Cancel a pending picture (server shutdown). A timer still being created is cancelled by on_detection."""
+        with self._lock:
+            handle, self._pending, self._handle = self._handle, None, None
+        self._cancel_handle(handle)

@@ -373,9 +373,12 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGBREAK, stop)
     print(f"Tapo viewer on http://{BIND_HOST}:{config.port}/ (Ctrl+C to stop)", file=sys.stderr)
     try:
+        # Old pictures go even if nobody is detected; logs its errors, never raises. Inside the try, after the signal
+        # handlers: Ctrl+C during a long prune takes the same clean shutdown path (serve_forever then returns at once).
+        app.snapshots.prune_now()
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        pass  # defensive: the handlers above turn Ctrl+C into stop(), so this is not normally reached
     finally:
         server.server_close()
         app.snapshots.cancel()

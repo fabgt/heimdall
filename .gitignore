@@ -230,4 +230,5 @@ __marimo__/
 
 # Tapo viewer person snapshots (camera images: never commit)
 sandbox/tapo-viewer/snapshots/
+# Deliberately repo-wide, not only under sandbox/tapo-viewer/: real camera images must never be committed anywhere
 person-*.jpg
